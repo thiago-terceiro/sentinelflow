@@ -30,7 +30,7 @@ dependencies = [
   # Converter-sensitive ML & numerical dependencies are tightly pinned/constrained to
   # guarantee deterministic ONNX graph topology for patch_skl2onnx_tfidf_bugs and 1e-7 parity.
   "numpy>=2.5.4,<2.6.0",
-  "scikit-learn==1.9.1",
+  "scikit-learn==1.10.0",
   "onnx==1.23.2",
   "onnxruntime==1.31.0",
   "skl2onnx==1.20.0",
