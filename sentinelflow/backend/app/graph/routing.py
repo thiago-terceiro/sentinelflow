@@ -22,7 +22,14 @@ def route_after_recommendation(state: DisputeState) -> str:
     risk = state["risk_assessment"]
     if report is None or risk is None:
         return "finalize"
-    if report.recommendation == "escalate" or risk.threshold_triggered:
+    compliance_requires_review = any(
+        finding.requires_review for finding in state.get("compliance_findings", [])
+    )
+    if (
+        report.recommendation == "escalate"
+        or risk.threshold_triggered
+        or compliance_requires_review
+    ):
         return "approval"
     return "finalize"
 

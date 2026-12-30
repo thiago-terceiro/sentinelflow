@@ -28,7 +28,9 @@ from app.telecom.onnx_engine import (
     InferenceResult,
     InvalidMLSignalError,
     MLSignalStatus,
+    OnnxInferenceEngine,
     compute_composite_score,
+    evaluate_heuristics,
     get_inference_engine,
     redact_sms_pii,
     validate_ml_probability,
@@ -494,6 +496,47 @@ def _spawn_escalation_task(
     return bg_task
 
 
+class _UnavailableInferenceEngine:
+    """Stateless degraded-mode adapter used by telecom HTTP routes when ONNX init fails."""
+
+    model_sha256: str = ""
+    intra_op_num_threads: int = 1
+    inter_op_num_threads: int = 1
+    graph_optimization_level: str = "UNAVAILABLE"
+    session: Any = None
+    _session: Any = None
+    _circuit_open: bool = False
+
+    def __init__(self, reason: str = "onnx_init_failed") -> None:
+        self._reason = redact_sms_pii(reason)
+
+    def predict(self, text: str) -> InferenceResult:
+        t_start = time.perf_counter()
+        heuristic_score, base_signals = evaluate_heuristics(text)
+        latency_ms = (time.perf_counter() - t_start) * 1000.0
+        return OnnxInferenceEngine._build_inference_result(
+            heuristic_score=heuristic_score,
+            base_signals=base_signals,
+            onnx_prob=None,
+            ml_signal_status="unavailable",
+            ml_error_reason=self._reason,
+            latency_ms=latency_ms,
+        )
+
+    def predict_batch(self, texts: list[str]) -> list[InferenceResult]:
+        return [self.predict(text) for text in texts]
+
+
+def _resolve_telecom_engine() -> Any:
+    """Returns the live ONNX engine or a stateless unavailable adapter if init failed."""
+    try:
+        return get_inference_engine()
+    except Exception as err:
+        safe_err = redact_sms_pii(str(err))
+        logger.warning("ONNX inference engine unavailable for telecom request: %s", safe_err)
+        return _UnavailableInferenceEngine(reason="onnx_init_failed")
+
+
 async def _process_single_message(
     req: TelecomClassifyRequest,
     event_id: str | None = None,
@@ -504,7 +547,7 @@ async def _process_single_message(
     t_start = time.perf_counter()
     eid = event_id or f"evt_{uuid4().hex[:10]}"
 
-    engine = get_inference_engine()
+    engine = _resolve_telecom_engine()
     velocity_store = get_velocity_store()
     metrics = get_metrics_tracker()
     drift = get_drift_monitor()
@@ -591,6 +634,7 @@ async def _process_single_message(
     safe_message, message_truncated = _bound_redacted_message(redact_sms_pii(req.message))
     masked_sender = _mask_phone(req.sender)
     masked_recipient = _mask_phone(req.recipient)
+    safe_carrier = redact_sms_pii(velocity_metrics.carrier)
     triggered_rules = [sig for sig in combined_signals if sig.startswith("RULE:")]
     rounded_composite = round(composite_score, 4)
     drift.record_observation(req.message, composite_score)
@@ -650,7 +694,7 @@ async def _process_single_message(
         fraud_score=composite_score,
         latency_ms=total_latency_ms,
         signals=combined_signals,
-        carrier=velocity_metrics.carrier,
+        carrier=safe_carrier,
         onnx_latency_ms=inference_result.latency_ms,
         message_truncated=message_truncated,
         ml_signal_status=effective_ml_status,
@@ -660,7 +704,7 @@ async def _process_single_message(
         "velocity_10s": velocity_metrics.velocity_10s,
         "velocity_60s": velocity_metrics.velocity_60s,
         "velocity_1h": velocity_metrics.velocity_1h,
-        "carrier": velocity_metrics.carrier,
+        "carrier": safe_carrier,
         "carrier_risk": velocity_metrics.carrier_risk,
         "ip_count_60s": velocity_metrics.ip_count_60s,
     }
@@ -714,7 +758,7 @@ async def _process_single_message(
             "fraud_score": round(composite_score, 4),
             "latency_ms": total_latency_ms,
             "signals": combined_signals,
-            "carrier": velocity_metrics.carrier,
+            "carrier": safe_carrier,
             "velocity": velocity_dict,
             "escalated_dispute_id": escalated_dispute_id,
             "escalated_dispute_url": escalated_dispute_url,
@@ -1083,27 +1127,25 @@ _warmup_seeded: bool = False
 
 
 def seed_telecom_warmup(force: bool = False) -> None:
-    """Pre-warms in-memory SentinelPulse telemetry and drift baseline on cold startup."""
+    """Pre-warms ONNX/regex paths and records isolated warmup diagnostics (never live metrics)."""
     global _warmup_seeded
     metrics = get_metrics_tracker()
-    drift = get_drift_monitor()
-    if not force and (_warmup_seeded or metrics.get_summary()["total_requests"] > 0):
+    summary = metrics.get_summary()
+    if not force and (_warmup_seeded or summary["warmup_event_count"] > 0):
         _warmup_seeded = True
         return
-    _warmup_seeded = True
 
     engine = get_inference_engine()
-    batch_results = engine.predict_batch([item[3] for item in _WARMUP_EVENTS])
-    for idx, (
-        (sender, recipient, carrier, message, calibrated_score),
-        inf_res,
-    ) in enumerate(zip(_WARMUP_EVENTS, batch_results, strict=False)):
+    _warmup_seeded = True
+    for idx, (sender, recipient, carrier, message, calibrated_score) in enumerate(_WARMUP_EVENTS):
+        t0 = time.perf_counter()
         safe_message = redact_sms_pii(message)
+        inf_res = engine.predict(message)
+        measured_latency_ms = max(0.01, round((time.perf_counter() - t0) * 1000.0, 3))
         score = calibrated_score
         verdict: Literal["ALLOW", "BLOCK", "FLAG"] = (
             "BLOCK" if score >= 0.75 else ("FLAG" if score >= 0.40 else "ALLOW")
         )
-        synthetic_latency_ms = round(1.65 + ((idx % 7) * 0.38), 3)
         metrics.record_event(
             event_id=f"evt_warmup_{idx + 1:02d}",
             sender=_mask_phone(sender),
@@ -1111,13 +1153,24 @@ def seed_telecom_warmup(force: bool = False) -> None:
             message=safe_message,
             verdict=verdict,
             fraud_score=round(score, 4),
-            latency_ms=synthetic_latency_ms,
+            latency_ms=measured_latency_ms,
             signals=inf_res.signals,
             carrier=carrier.lower(),
             onnx_latency_ms=max(0.025, round(inf_res.latency_ms, 3)),
             ml_signal_status=getattr(inf_res, "ml_signal_status", "valid"),
+            is_warmup=True,
         )
-        drift.record_observation(message, calibrated_score)
+
+
+def _safe_seed_telecom_warmup() -> None:
+    """Runs warmup opportunistically on read endpoints without crashing if ONNX is unavailable."""
+    try:
+        seed_telecom_warmup()
+    except Exception as err:
+        logger.warning(
+            "Skipping telecom warmup because ONNX engine is unavailable: %s",
+            redact_sms_pii(str(err)),
+        )
 
 
 @router.post("/telecom/events/batch", response_model=TelecomBatchResponse)
@@ -1128,7 +1181,7 @@ async def batch_classify_telecom_messages(
     """High-throughput batch ingestion endpoint using vectorized ONNX CPU inference."""
     t_batch_start = time.perf_counter()
 
-    engine = get_inference_engine()
+    engine = _resolve_telecom_engine()
     event_messages = [item.message for item in request.events]
     if len(event_messages) >= 16:
         batch_inferences = await asyncio.to_thread(
@@ -1188,7 +1241,7 @@ def _resolve_ml_engine_health(
 @router.get("/telecom/health", response_model=TelecomHealthResponse)
 async def get_telecom_health() -> TelecomHealthResponse:
     """Returns ONNX session integrity/threading metadata and Redis circuit-breaker telemetry."""
-    engine = get_inference_engine()
+    engine = _resolve_telecom_engine()
     velocity_status = get_velocity_store().get_status()
     velocity_degraded = bool(velocity_status["velocity_degraded_mode"])
     ml_engine_status, ml_circuit_open = _resolve_ml_engine_health(engine)
@@ -1212,9 +1265,9 @@ async def get_telecom_health() -> TelecomHealthResponse:
 @router.get("/telecom/metrics/summary")
 async def get_telecom_metrics_summary() -> dict[str, Any]:
     """Returns rolling real-time telemetry: throughput (EPS), p50/p95/p99 latency, fraud rates."""
-    seed_telecom_warmup()
+    _safe_seed_telecom_warmup()
     summary = get_metrics_tracker().get_summary()
-    engine = get_inference_engine()
+    engine = _resolve_telecom_engine()
     velocity_status = get_velocity_store().get_status()
     ml_engine_status, ml_circuit_open = _resolve_ml_engine_health(engine)
     summary["model_sha256"] = getattr(engine, "model_sha256", "")
@@ -1235,7 +1288,6 @@ async def get_telecom_metrics_summary() -> dict[str, Any]:
 @router.get("/telecom/drift")
 async def get_telecom_drift_status() -> dict[str, Any]:
     """Returns Kolmogorov-Smirnov and Population Stability Index (PSI) drift reports."""
-    seed_telecom_warmup()
     report = await get_drift_monitor().a_evaluate_drift()
     return {
         "status": report.status,

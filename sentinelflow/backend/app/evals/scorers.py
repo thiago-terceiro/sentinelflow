@@ -96,9 +96,9 @@ def score_steering_compliance(
     reviewer_guidance: str | None,
     hypotheses: list[dict[str, Any]],
     report: dict[str, Any] | None,
-) -> float:
+) -> float | None:
     if not reviewer_guidance:
-        return 1.0  # N/A: no steering requested
+        return None  # N/A: unsteered case excluded from denominator
 
     redacted_guidance, _ = redact_text(reviewer_guidance)
     guidance_words = [

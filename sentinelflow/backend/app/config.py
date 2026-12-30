@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     INVESTIGATION_MAX_TOKENS: int = 24000
     INVESTIGATION_MAX_SECONDS: int = 45
 
-    DEFAULT_REVIEW_THRESHOLD: float = 0.8
+    DEFAULT_REVIEW_THRESHOLD: float = 0.70
 
     @model_validator(mode="after")
     def validate_runtime_requirements(self) -> Settings:

@@ -156,5 +156,5 @@
   ],
   "phase2_executed": false,
   "phase3_executed": false,
-  "conclusion": "Zero qualifying Class C datasets identified across 20 prior routes (SF-010/SF-011) and 7 newly audited SF-022 Phase 1 candidates. External evaluation remains UNAVAILABLE / BLOCKED; frozen SF-019 model and synthetic Dev/Val artifacts remain unmodified."
+  "conclusion": "Zero qualifying Class C datasets identified across 20 prior routes (SF-010/SF-011) and 7 newly audited SF-022 Phase 1 candidates. External evaluation remains UNAVAILABLE / BLOCKED; frozen SF-018 model (retained under SF-019 no-change decision) and synthetic Dev/Val artifacts remain unmodified."
 }

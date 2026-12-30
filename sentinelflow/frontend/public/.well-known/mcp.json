@@ -12,10 +12,14 @@
   "capabilities": {
     "tools": {
       "list_disputes": {
-        "description": "List disputes with their status, code, title, amount, and timestamp.",
+        "description": "List disputes with optional status filtering, returning status, code, title, amount, customer/merchant IDs, and timestamp.",
         "parameters": {
           "type": "object",
           "properties": {
+            "status": {
+              "type": "string",
+              "description": "Optional dispute status filter (e.g. open, under_review, completed)"
+            },
             "limit": {
               "type": "integer",
               "description": "Maximum number of disputes to return",
@@ -38,7 +42,7 @@
         }
       },
       "submit_review": {
-        "description": "Submit a human review decision (approve, reject, or request_revision).",
+        "description": "Submit a human review decision (approve, deny, or request_revision).",
         "parameters": {
           "type": "object",
           "properties": {
@@ -46,8 +50,12 @@
             "investigation_id": { "type": "string", "description": "The active investigation ID" },
             "decision": {
               "type": "string",
-              "enum": ["approve", "reject", "request_revision"],
+              "enum": ["approve", "deny", "request_revision"],
               "description": "Review decision"
+            },
+            "comment": {
+              "type": "string",
+              "description": "Optional reviewer rationale comment"
             },
             "guidance": {
               "type": "string",
@@ -62,14 +70,20 @@
         "parameters": {
           "type": "object",
           "properties": {
-            "sender_phone": {
+            "sender": {
               "type": "string",
-              "description": "Sender phone number in E.164 format"
+              "description": "Originating phone number (E.164 format)"
             },
-            "message_body": { "type": "string", "description": "SMS text content" },
-            "client_ip": { "type": "string", "description": "Optional client IP address" }
+            "recipient": {
+              "type": "string",
+              "description": "Destination phone number (E.164 format)",
+              "default": "+12025550100"
+            },
+            "message": { "type": "string", "description": "SMS text content" },
+            "ip": { "type": "string", "description": "Optional client IP address" },
+            "carrier": { "type": "string", "description": "Optional originating carrier" }
           },
-          "required": ["sender_phone", "message_body"]
+          "required": ["sender", "message"]
         }
       }
     }

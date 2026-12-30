@@ -45,13 +45,16 @@ logger = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI):
     _app.state.startup_complete = False
     try:
-        seed_telecom_warmup()
         from app.telecom.onnx_engine import get_inference_engine
 
         try:
             get_inference_engine()
+            seed_telecom_warmup()
         except Exception as err:
-            logger.warning("Startup ONNX engine initialization failed: %s", err)
+            logger.warning(
+                "Startup ONNX engine initialization failed; skipping telecom warmup: %s",
+                err,
+            )
         if settings.APP_ENV != "test":
             try:
                 if settings.DATABASE_URL.startswith("sqlite"):

@@ -84,7 +84,12 @@ export const TelecomTelemetryCards = memo(({ metrics, drift }: Props) => {
           <strong style={{ color: "var(--foreground)" }}>
             {metrics.total_requests.toLocaleString()}
           </strong>{" "}
-          messages
+          live messages
+          {(metrics.warmup_event_count ?? 0) > 0 ? (
+            <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>
+              Warmup diagnostics: {metrics.warmup_event_count} primed (excluded from live metrics)
+            </div>
+          ) : null}
         </div>
       </div>
 

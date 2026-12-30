@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
+from app.services.trace_safety import redact_secrets, sanitize_for_telemetry
+
 logger = logging.getLogger("sentinelflow.errors")
 
 
@@ -61,12 +63,14 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        safe_path, _ = sanitize_for_telemetry(str(request.scope.get("path", "")))
+        safe_message, _ = redact_secrets(exc.message)
         logger.warning(
             "Application error handled.",
             extra={
                 "event": "app_error",
                 "request_id": request.state.request_id,
-                "path": str(request.scope.get("path", "")),
+                "path": safe_path,
                 "method": request.method,
                 "error_code": exc.code,
                 "status_code": exc.status_code,
@@ -74,18 +78,19 @@ def install_error_handlers(app: FastAPI) -> None:
                 "principal_roles": getattr(request.state, "principal_roles", None),
             },
         )
-        return error_response(exc.code, exc.message, request.state.request_id, exc.status_code)
+        return error_response(exc.code, safe_message, request.state.request_id, exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        safe_path, _ = sanitize_for_telemetry(str(request.scope.get("path", "")))
         logger.info(
             "Validation error handled.",
             extra={
                 "event": "validation_error",
                 "request_id": request.state.request_id,
-                "path": str(request.scope.get("path", "")),
+                "path": safe_path,
                 "method": request.method,
                 "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "error_count": len(exc.errors()),
@@ -102,12 +107,13 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        safe_path, _ = sanitize_for_telemetry(str(request.scope.get("path", "")))
         logger.exception(
             "Unhandled exception.",
             extra={
                 "event": "unhandled_exception",
                 "request_id": request.state.request_id,
-                "path": str(request.scope.get("path", "")),
+                "path": safe_path,
                 "method": request.method,
                 "principal_id": getattr(request.state, "principal_id", None),
                 "principal_roles": getattr(request.state, "principal_roles", None),

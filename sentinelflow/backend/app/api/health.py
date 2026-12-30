@@ -10,6 +10,7 @@ from app.api.deps import DBSessionDep
 from app.config import get_settings
 from app.errors import AppError
 from app.graph.graph import validate_production_checkpointer
+from app.services.model_gateway import get_gateway_runtime_status
 from app.telecom.onnx_engine import get_inference_engine
 from app.telemetry import telemetry_operator_status
 
@@ -22,8 +23,13 @@ def _missing_tables(row: dict[str, str | None]) -> list[str]:
 
 
 @router.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+async def health() -> dict[str, object]:
+    settings = get_settings()
+    gateway_status = get_gateway_runtime_status(settings)
+    return {
+        "status": "ok",
+        **gateway_status,
+    }
 
 
 async def check_redis_connectivity(redis_url: str) -> None:

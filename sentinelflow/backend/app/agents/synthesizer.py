@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
-from uuid import uuid4
 
 from app.graph.prompts import evidence_synthesis, final_recommendation, investigator_system
 from app.schemas.investigation import (
@@ -12,8 +11,8 @@ from app.schemas.investigation import (
     Recommendation,
     RiskAssessment,
 )
-from app.services.model_gateway import LLMCallResult, ModelGateway
-from app.services.trace_safety import sha256_text
+from app.services.model_gateway import LLMCallResult, ModelGateway, reset_last_llm_failure
+from app.services.trace_safety import sanitize_structured_payload, sha256_text, wrap_untrusted_xml
 from pydantic import BaseModel
 
 PROMPT_TEMPLATE_ID = "synthesis_recommendation"
@@ -44,13 +43,33 @@ class SynthesizerAgent:
         on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[InvestigationReport, LLMCallResult[SynthesisOutput] | None]:
         serialized_hypotheses = [item.model_dump(mode="json") for item in hypotheses]
-        prompt = (
-            f"Hypotheses ({len(hypotheses)}):\n{json.dumps(serialized_hypotheses, indent=2)}\n"
-            f"Available Evidence IDs: {json.dumps(evidence_ids)}\n"
-            f"Unresolved Questions: {json.dumps(unresolved_questions)}\n"
-            f"Risk: {risk.model_dump_json(indent=2)}\n"
-            f"Compliance: {[item.model_dump(mode='json') for item in compliance]}"
+        safe_hyps, _ = sanitize_structured_payload(serialized_hypotheses, context="external_llm")
+        sanitized_hyps = json.dumps(safe_hyps, indent=2, default=str)
+        safe_questions, _ = sanitize_structured_payload(
+            unresolved_questions, context="external_llm"
         )
+        sanitized_questions = json.dumps(safe_questions, default=str)
+        safe_risk, _ = sanitize_structured_payload(
+            risk.model_dump(mode="json"), context="external_llm"
+        )
+        sanitized_risk = json.dumps(safe_risk, indent=2, default=str)
+        safe_compliance, _ = sanitize_structured_payload(
+            [item.model_dump(mode="json") for item in compliance],
+            context="external_llm",
+        )
+        sanitized_compliance = json.dumps(safe_compliance, default=str)
+        prompt = (
+            f"Hypotheses ({len(hypotheses)}):\n"
+            f"{wrap_untrusted_xml('untrusted_hypotheses_payload', sanitized_hyps)}\n"
+            f"Available Evidence IDs: {json.dumps(evidence_ids)}\n"
+            "Unresolved Questions:\n"
+            f"{wrap_untrusted_xml('untrusted_unresolved_questions', sanitized_questions)}\n"
+            "Risk Assessment:\n"
+            f"{wrap_untrusted_xml('untrusted_risk_assessment', sanitized_risk)}\n"
+            "Compliance Findings:\n"
+            f"{wrap_untrusted_xml('untrusted_compliance_findings', sanitized_compliance)}"
+        )
+        reset_last_llm_failure()
         llm_result = await self.gateway.generate_structured(
             system_prompt=investigator_system,
             user_prompt=f"{evidence_synthesis}\n{final_recommendation}\n\n{prompt}",
@@ -60,6 +79,7 @@ class SynthesizerAgent:
             prompt_template_sha256=PROMPT_TEMPLATE_SHA256,
             on_delta=on_delta,
         )
+        llm_meta: LLMCallResult[SynthesisOutput] | None = None
         if llm_result is None:
             recommendation: Recommendation
             if risk.score >= 0.65 or risk.threshold_triggered:
@@ -80,37 +100,12 @@ class SynthesizerAgent:
                 )
             )
             confidence = min(0.92, max(0.35, risk.score))
-            settings = getattr(self.gateway, "settings", None)
-            if settings is not None and getattr(settings, "APP_ENV", "development") != "production":
-                if on_delta is not None:
-                    await on_delta(
-                        f"Synthesized recommendation: {recommendation.upper()} "
-                        f"({int(confidence * 100)}% confidence)"
-                    )
-                synthesis_out = SynthesisOutput(
-                    conclusion=conclusion,
-                    recommendation=recommendation,
-                    confidence=confidence,
+            if on_delta is not None:
+                await on_delta(
+                    f"Synthesized deterministic heuristic recommendation: {recommendation.upper()} "
+                    f"({int(confidence * 100)}% confidence)"
                 )
-                llm_meta: LLMCallResult[SynthesisOutput] | None = LLMCallResult[SynthesisOutput](
-                    value=synthesis_out,
-                    provider=settings.MODEL_PROVIDER,
-                    model_used=settings.MODEL_NAME,
-                    deployment_id=settings.MODEL_DEPLOYMENT_ID,
-                    response_id=f"sim_resp_{uuid4().hex[:8]}",
-                    prompt_template_id=PROMPT_TEMPLATE_ID,
-                    prompt_template_version=PROMPT_TEMPLATE_VERSION,
-                    prompt_template_sha256=PROMPT_TEMPLATE_SHA256,
-                    input_tokens=len(prompt) // 4 + 48,
-                    output_tokens=len(conclusion) // 4 + 60,
-                    reasoning_tokens=45,
-                    latency_ms=130.0,
-                    prompt_text=prompt,
-                    output_text=synthesis_out.model_dump_json(indent=2),
-                    reasoning_text=conclusion,
-                )
-            else:
-                llm_meta = None
+            llm_meta = None
         else:
             recommendation = llm_result.value.recommendation
             conclusion = llm_result.value.conclusion

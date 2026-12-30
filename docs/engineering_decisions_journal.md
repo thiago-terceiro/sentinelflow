@@ -32,8 +32,15 @@
 22. [ED-22: External Dataset Provenance Governance, Confounding Audit & Class C Holdout Block (SF-010 / SF-011)](#ed-22-external-dataset-provenance-governance-confounding-audit--class-c-holdout-block-sf-010--sf-011)
 23. [ED-23: Bayes Base-Rate PPV Collapse, Group Error Concentration & Conditional Cost Sensitivity (SF-012 / SF-012R.1)](#ed-23-bayes-base-rate-ppv-collapse-group-error-concentration--conditional-cost-sensitivity-sf-012--sf-012r1)
 24. [ED-24: Mixed-Script Cyrillic Homoglyph Defense, Atomic ReDoS Fix & Substring Prefilters (SF-013)](#ed-24-mixed-script-cyrillic-homoglyph-defense-atomic-redos-fix--substring-prefilters-sf-013)
-25. [ED-25: Fail-Closed ONNX Thread Pinning & `/v1/health` Redis Degraded-Mode Telemetry (SF-014)](#ed-25-fail-closed-onnx-thread-pinning--v1health-redis-degraded-mode-telemetry-sf-014)
+25. [ED-25: Fail-Closed ONNX Thread Pinning & `/api/v1/telecom/health` Redis Degraded-Mode Telemetry (SF-014)](#ed-25-fail-closed-onnx-thread-pinning--apiv1telecomhealth-redis-degraded-mode-telemetry-sf-014)
 26. [ED-26: Synchronous SMS PII Redaction, 128-Bit HMAC Pseudonymization & Boundary A vs B Latency Truth (SF-015)](#ed-26-synchronous-sms-pii-redaction-128-bit-hmac-pseudonymization--boundary-a-vs-b-latency-truth-sf-015)
+27. [ED-26B: Multi-Pass PII Redaction Ordering, 2000-Char Input Bounds, Atomic-Group ReDoS Prevention & Adversarial Pre-Completion Audit Protocol (SF-015)](#ed-26b-multi-pass-pii-redaction-ordering-2000-char-input-bounds-atomic-group-redos-prevention--adversarial-pre-completion-audit-protocol-sf-015)
+28. [ED-27: Unseen-Family Generalization Investigation & Justified No-Change Decision (SF-019 / AI-32)](#ed-27--unseen-family-generalization-investigation--justified-no-change-decision-sf-019--ai-32)
+29. [ED-28: Real-Redis Multi-Worker Timeout Fix & Topology Validation (SF-020 / AI-33)](#ed-28--real-redis-multi-worker-timeout-fix--topology-validation-sf-020--ai-33)
+30. [ED-29: Clean-Checkout Liveness/Readiness Hardening & Reproducible Demo (SF-021 / AI-34)](#ed-29--clean-checkout-livenessreadiness-hardening--reproducible-demo-sf-021--ai-34)
+31. [ED-30: Phase 1 External SMS Fraud Dataset Audit Remains Blocked (SF-022 / AI-35)](#ed-30--phase-1-external-sms-fraud-dataset-audit-remains-blocked-sf-022--ai-35)
+32. [ED-31: Strict ML Signal Validation & Degraded-Mode Fail-Open Policy (SF-017)](#ed-31--strict-ml-signal-validation--degraded-mode-fail-open-policy-sf-017)
+33. [ED-32: Deterministic Cross-Platform TF-IDF Selection & ONNX Reproducibility (SF-018 / AI-31)](#ed-32--deterministic-cross-platform-tf-idf-selection--onnx-reproducibility-sf-018--ai-31)
 
 ---
 
@@ -48,7 +55,7 @@
   2. Re-classified the 400-sample suite (`evaluate_model.py`, `docs/ml_evaluation_report.md`) honestly as an **Empirical Development & Validation Benchmark (`Dev/Val N=400`)** rather than a single-use external holdout.
   3. Specified a 3-control governance architecture for production external test sets (`SF-010`, currently In Progress) and expanded semantic family grouping + nested OOF diagnostics across all 703 training samples (`ED-20`, `ED-21`).
 - **Alternatives Considered:** Random K-fold splitting (rejected due to severe template leakage); Leave-One-Group-Out (rejected due to high compute cost).
-- **Trade-offs:** Exposed realistic initial Fold 0 CV limitations (`0.7427` ROC-AUC prior to `SF-008`/`SF-009`), driving full 56-family mapping and zero-leakage nested OOF evaluation (`0.9559` pooled OOF ROC-AUC).
+- **Trade-offs:** Exposed realistic initial Fold 0 CV limitations (`0.7427` ROC-AUC prior to `SF-008`/`SF-009`), driving full 56-family mapping and zero-leakage nested OOF evaluation (`0.9563` active pooled OOF ROC-AUC on frozen `SF-018`; prior `0.9559` pre-SF-018).
 - **Relevant Files & Tests:**
   - `sentinelflow/backend/app/telecom/train_onnx_model.py` (`extract_template_family_id`, `build_augmented_dataset`)
   - `sentinelflow/backend/app/telecom/evaluate_model.py`, `docs/ml_evaluation_report.md`
@@ -104,13 +111,13 @@
 - **Status:** `Remediated & Verified in Code & Tests`
 - **The Problem Encountered:** Standard `skl2onnx` export needed proof that 5-fold Platt scaling compiled inside the ONNX graph and matched scikit-learn end-to-end across all 400 benchmark messages.
 - **Original Assumption:** Exporting `CalibratedClassifierCV` with `skl2onnx` was assumed to preserve exact probabilities and operational verdicts (`ALLOW`/`FLAG`/`BLOCK`).
-- **Forensic Evidence:** After fixing `skl2onnx` TF-IDF bugs (`ED-11`) and re-benchmarking all 400 rows in `c06f112` (and subsequent `SF-006`/`SF-007`/`SF-009` exports), full parity was recorded in `benchmark_predictions_400.json`:
+- **Forensic Evidence:** After fixing `skl2onnx` TF-IDF bugs (`ED-11`) and re-benchmarking all 400 rows in `c06f112` (and active frozen `SF-018` export retained under `SF-019`), full parity is recorded in `benchmark_predictions_400.json`:
   - Max TF-IDF vector diff: `6.03e-08` (originally `7.37e-08` in `c06f112`)
-  - Max calibrated probability diff ($|P_{\text{sklearn}} - P_{\text{onnx}}|$): `1.04e-07` (mean `2.09e-08`; originally `1.45e-07` / `2.31e-08`)
+  - Max calibrated probability diff ($|P_{\text{sklearn}} - P_{\text{onnx}}|$): `1.15e-07` on active `SF-018` model (`824c6c2c...`; pre-SF-018 `1.04e-07` / `1.45e-07` in `c06f112`)
   - Operational verdict agreement (`ALLOW` / `FLAG` / `BLOCK`): **`400 / 400` (`100.0%`)**
-- **Solution Implemented:** Automated per-row scikit-learn vs. ONNX Runtime parity export (`benchmark_predictions_400.json`, latest SHA-256 `66dc4862...`) directly inside `evaluate_model.py` and `train_onnx_model.py`.
+- **Solution Implemented:** Automated per-row scikit-learn vs. ONNX Runtime parity export (`benchmark_predictions_400.json`, active LF SHA-256 `f7bb0b9b...`) directly inside `evaluate_model.py` and `train_onnx_model.py`.
 - **Alternatives Considered:** Running Python post-processing outside ONNX (rejected to keep inference single-session and sub-millisecond).
-- **Trade-offs:** Artifact size is 194.85 KB (`199,525 bytes`) to hold 5 linear folds in-graph, executing in `< 0.2 ms` on CPU.
+- **Trade-offs:** Active frozen `SF-018` artifact size is `193.84 KB` (`198,496 bytes`) to hold 5 linear folds in-graph (`0.067ms p50 / 0.176ms p95` isolated in `SF-020`; pre-SF-018 model was `194.85 KB` / `199,525 bytes`).
 - **Relevant Files & Tests:** `sentinelflow/backend/app/telecom/evaluate_model.py`, `benchmark_predictions_400.json`, `test_calibrated_classifier_cv_platt_parity()` in `app/tests/test_telecom_gateway.py`
 - **Lessons Learned:** Always verify numerical *and* operational verdict parity across the full evaluation dataset—never rely on 2 smoke examples.
 
@@ -362,10 +369,10 @@
 - **The Problem Encountered:** Relying solely on a single Fold 0 split (`N=151`) gave noisy estimates, `CalibratedClassifierCV` / `TfidfVectorizer` vocabulary needed strict fold isolation during OOF estimation, Brier score alone didn't expose bin-level miscalibration (`ECE`), and standard binomial intervals ignored intra-family correlation across multi-message templates.
 - **Original Assumption:** Single-fold validation metrics and message-level binomial counts were assumed sufficient summary statistics for calibration and generalization uncertainty.
 - **Forensic Evidence:** In `17433cf`, running zero-leakage nested 5-fold `StratifiedGroupKFold` across all `703 / 703` training messages produced complete diagnostics across `56` fine-grained vs `54` collapsed macro groups:
-  - **Pooled OOF Pure-ML (`703/703`)**: `ROC-AUC = 0.9559` (Cluster Bootstrap 95% CI `[0.8654, 0.9960]`), `PR-AUC = 0.8751` (`[0.5437, 0.9919]`), `Brier = 0.0678`, `ECE = 0.0914`, `F1 = 0.7928` (`Per-Fold Mean = 0.9427 ± 0.0867`). Note Fold 4 remained the hardest (`ROC-AUC 0.7715`, `PR-AUC 0.5791`).
-  - **Dev/Val (`N=400`) 10-Bin Calibration**: `ECE = 0.1027`, `MCE = 0.2447`, `Brier = 0.0371` (Platt scaling caps probabilities around `[0.8, 0.9)` with `161` bin-8 samples at `100%` fraud vs `0.8462` mean pred, leaving bin 9 `[0.9, 1.0]` empty).
-  - **Macro-Archetype Sensitivity (`legit_bank_2way_macro`, `G=54`)**: Collapsing 3 two-way bank alert templates into 1 lowers pooled OOF `ROC-AUC` from `0.9559 -> 0.9309` and `PR-AUC` from `0.8751 -> 0.7330`!
-- **Solution Implemented (`17433cf`):** Implemented `evaluate_oof_cross_validation()` fitting `Pipeline(TfidfVectorizer -> LogisticRegression)` inside inner CV splits (zero vocabulary leakage), `oof_predictions.json` (`sha256: 9b637652...`), `compute_calibration_diagnostics()` (10-bin ECE/MCE), `compute_wilson_ci()`, and `compute_cluster_bootstrap_ci()` (`B=1000`, resampling whole semantic families).
+  - **Pooled OOF Pure-ML (`703/703`)**: On active frozen `SF-018`: `ROC-AUC = 0.9563` (Cluster Bootstrap 95% CI `[0.8657, 0.9960]`), `PR-AUC = 0.8763`, `Brier = 0.0676`, `ECE = 0.0906`, `F1 = 0.7964` (historical `17433cf` initial `SF-009` snapshot was `0.9559` / `0.8751` / `0.0678` / `0.0914` / `0.7928`).
+  - **Dev/Val (`N=400`) 10-Bin Calibration**: Active `SF-018`: `ECE = 0.0965`, `Brier = 0.0380`, `ROC-AUC = 0.9959` (historical `17433cf` `ECE = 0.1027`, `Brier = 0.0371`).
+  - **Macro-Archetype Sensitivity (`legit_bank_2way_macro`, `G=54`)**: Collapsing 3 two-way bank alert templates into 1 lowers active `SF-018` pooled OOF `ROC-AUC` from `0.9563 -> 0.9321` and `PR-AUC` from `0.8763 -> 0.7406` (historical `17433cf` `0.9559 -> 0.9309`).
+- **Solution Implemented (`17433cf`):** Implemented `evaluate_oof_cross_validation()` fitting `Pipeline(TfidfVectorizer -> LogisticRegression)` inside inner CV splits (zero vocabulary leakage), `oof_predictions.json` (active `SF-018` LF SHA-256 `96dbbf31...`; historical `9b637652...`), `compute_calibration_diagnostics()` (10-bin ECE/MCE), `compute_wilson_ci()`, and `compute_cluster_bootstrap_ci()` (`B=10000` in active artifacts, resampling whole semantic families).
 - **Alternatives Considered:** Fitting `TfidfVectorizer` once globally before CV (rejected—introduces silent IDF vocabulary leakage across folds) or reporting only message-level Wilson CIs (rejected—understates variance when samples share templates).
 - **Trade-offs:** Cluster bootstrap across `G=56` families produces appropriately wide uncertainty intervals (`PR-AUC 95% CI: [0.5437, 0.9919]`), reflecting true corpus diversity constraints cleanly.
 - **Relevant Files & Tests:** `sentinelflow/backend/app/telecom/train_onnx_model.py`, `evaluate_model.py`, `oof_predictions.json`, `docs/ml_evaluation_report.md`, `app/tests/test_telecom_eval_suite.py`
@@ -401,7 +408,7 @@
 - **The Problem Encountered:** Reporting `100.00%` precision on a balanced 50/50 benchmark (`Dev/Val N=400`) obscures extreme precision collapse at realistic carrier fraud prevalences (`0.2%`–`1.0%`), while an early cost-grid analysis risked over-claiming optimality around `tau = 0.85` from finite curated OOF clusters.
 - **Original Assumption:** Point estimates from balanced sets, `B = 1,000` bootstrap replicates, and a narrow assumed cost matrix were treated as candidate justification for threshold shifts.
 - **Forensic Evidence (`cc0567e`, `34284ec`, `a5da101`):**
-  1. **Bayes PPV Collapse:** Holding OOF Tier 1 (`TPR=97.50%`, `FPR=8.10%`) constant, dropping prevalence $\pi$ from `50%` → `0.5%` → `0.2%` crashes modeled `PPV` to **`5.70%` → `2.35%`**. Similarly, `0 / 543` FPs at `tau = 0.85` mechanically shows `100%` PPV, whereas descriptive row Wilson upper FPR (`0.70%` at `TPR=56.88%`) collapses PPV to **`28.92%`** at $\pi = 0.5\%$.
+  1. **Bayes PPV Collapse:** Holding OOF Tier 1 (`TPR=97.50%`, `FPR=8.10%`) constant, dropping prevalence $\pi$ from `50%` → `0.5%` → `0.2%` crashes modeled `PPV` to **`5.70%` → `2.35%`** (while Tier 2 `tau=0.75` yields `TPR=73.75%`, `FPR=2.39%`, `PPV@1%=23.73%`). Similarly, `0 / 543` FPs at `tau = 0.85` mechanically shows `100%` PPV, whereas descriptive row Wilson upper FPR (`0.70%` at active `SF-018` `TPR=57.50%`) collapses PPV to **`29.14%`** at $\pi = 0.5\%$ (`13.46%` with cluster 2.5% TPR `21.74%`).
   2. **Group Error Concentration:** Between `tau = 0.60` and `0.80`, **`100%` of OOF false positives** (`40`, `27`, `13`, `4`) occurred inside ONE benign family (`legit_bank_security_alert_12`), leaving `36 / 37` benign groups at `0` FPs.
   3. **Bootstrap & Cost Caveats:** Increasing `B` from `1,000` to `10,000` stabilized Monte Carlo tail jitter (from up to `3.92 pp` to `<= 1.21 pp`), while an expanded 72-ratio cost grid (`576` cells) proved `cost_assumption_sensitive = True` and exposed that `compute_dual_tier_cost_per_1000` assigns zero upside to wire drops over async review, mechanically biasing toward `tau = 0.85` when observed `FPR(0.85) = 0`.
 - **Solution Implemented:** Documented explicit three-tier inference boundaries (`supported` conditional on `G=56` curated families, `violated` i.i.d. binomial bounds like `7.78%` / `9.41%` retained strictly as mathematical reference, `unsupported` real-world generalization), preserved production defaults (`0.40` / `0.75`), and marked `tau = 0.85` strictly provisional/unvalidated pending Class C data.
@@ -418,8 +425,8 @@
 - **The Problem Encountered:** Under adversarial obfuscation (`afae166` 6-family perturbation suite, `70` total prompts with `0` Train/DevVal overlap), Cyrillic homoglyphs dropped frozen ASCII TF-IDF recall and crashed original regex heuristics from **`100.0%` down to `0.0%`** (Composite Tier 2 dropped `90% → 10%`), irregular multi-space/control characters broke literal-space patterns, and several sibling rules retained `O(N^2)` backtracking.
 - **Original Assumption:** Baseline NFKC normalization alone was assumed sufficient for homoglyph invariance, and unanchored `.*` patterns were assumed safe enough short-term.
 - **Forensic Evidence (`afae166`, `f423f86`, `9fef3fb`, `7f31a5b`):**
-  - `ml_metrics.json` (`perturbation_robustness`) showed Cyrillic homoglyphs dropped mean `P_onnx` from `0.8110 → 0.5271` (`token_pattern` rejects Cyrillic codepoints).
-  - Contrastive benign controls exposed why Bag-of-Words TF-IDF still flags `20%` (`2/10`) in Tier 1 without syntactic negation scope (`benign_courthouse_jury`: *"no fee required"* scored `P=0.5420` because `fee +0.1668` outweighed `no -0.1060`).
+  - `ml_metrics.json` (`perturbation_robustness`) on active `SF-018` shows Cyrillic homoglyphs drop mean `P_onnx` from `0.8134 → 0.5172` (historical `0.8110 → 0.5271`, since `token_pattern` rejects Cyrillic codepoints).
+  - Contrastive benign controls exposed why Bag-of-Words TF-IDF still flags `20%` (`2/10`) in Tier 1 without syntactic negation scope (`benign_tax_prep_1099` `P=0.6043`; `benign_courthouse_jury`: *"no fee required"* scores `P=0.6392` because `fee +0.1668` outweighs `no -0.1060`).
 - **Solution Implemented:**
   1. Added selective **`CYRILLIC_CONFUSABLE_MAP`** (`24` lookalikes) + `detect_and_normalize_cyrillic_homoglyphs()` + `RULE:HOMOGLYPH_OBFUSCATION` (`0.45`), distinguishing natural Russian/bilingual prose (**Case B: ALLOW**) from mixed-script spoofing and Latin-embedded confusables (**Cases A/C/D: BLOCK**). Cyrillic heuristic recall jumped **`0.0% → 100.0%`** (`mean H = 0.8200`), Composite Tier 1/2 **`80%/10% → 100%/70%`**.
   2. Normalized whitespace runs (`_WHITESPACE_RUN_RE`), added an **ASCII fast path (`text.isascii()`)**, converted `O(N^2)` sibling rules (`URGENT_ACCOUNT_LOCKOUT`, `DELIVERY_FEE_SCAM`, `UNPAID_TOLL_INVOICE`, `TECH_SUPPORT_INVOICE_SCAM`, `WORK_FROM_HOME_SCAM`, `SIM_SWAP_OR_KYC_SCAM`, `GENERIC_DELIVERY_KEYWORD`) to **atomic groups `(?>...)`** + **positive-first family lookaheads**, and added **`_RULE_PREREQ_SUBSTRINGS`** substring short-circuiting.
@@ -430,15 +437,15 @@
 
 ---
 
-### ED-25: Fail-Closed ONNX Thread Pinning & `/v1/health` Redis Degraded-Mode Telemetry (`SF-014`)
+### ED-25: Fail-Closed ONNX Thread Pinning & `/api/v1/telecom/health` Redis Degraded-Mode Telemetry (`SF-014`)
 - **Classification:** `SENIOR`
 - **Status:** `Remediated & Verified in Code & Tests`
 - **The Problem Encountered:** Missing or corrupt `sms_fraud_model.onnx` binaries previously logged a warning and silently degraded into heuristic-only mode without fail-fast guarantees, `inter_op_num_threads` was unpinned (`intra_op` only), and operators had zero API telemetry showing when `RedisVelocityStore` tripped into local memory fallback.
 - **Original Assumption:** Pinning `intra_op_num_threads=1` and logging local circuit-breaker warnings was assumed sufficient for production observability.
 - **Forensic Evidence:** Inspection in `SF-014` showed silent heuristic-only degradation masks broken deployments, unpinned `inter_op` threads risk multi-worker CPU contention, and health probes lacked circuit-breaker state fields.
-- **Solution Implemented (`6dc06bd`):**
-  1. Pinned both `intra_op_num_threads = 1` and `inter_op_num_threads = 1` (`ORT_SEQUENTIAL`, `ORT_ENABLE_ALL`) on `SessionOptions`, and changed `_init_session()` in `onnx_engine.py` to **fail closed** (`FileNotFoundError` / `RuntimeError`).
-  2. Added `RedisVelocityStore.degraded_local_fallback`, `active_backend` (`"redis"` | `"local_memory_fallback"`), and `get_status()` returning `velocity_backend`, `velocity_degraded_mode`, and `cooldown_remaining_seconds`, wired through `/v1/health`, `openapi.json`, and `frontend/lib/types/api.generated.ts`.
+- **Solution Implemented (`6dc06bd`, hardened in `SF-029.3`):**
+  1. Pinned both `intra_op_num_threads = 1` and `inter_op_num_threads = 1` (`ORT_SEQUENTIAL`, `ORT_ENABLE_ALL`) on `SessionOptions`, and changed `_init_session()` in `onnx_engine.py` to **fail closed** (`FileNotFoundError` / `RuntimeError`). In `app/main.py` `lifespan()`, `get_inference_engine()` executes before `seed_telecom_warmup()` inside a `try/except`, logging and skipping warmup on cold-boot ONNX failure so `/api/v1/health` still responds `200` while `/api/v1/ready` fails closed with `503 READINESS_MODEL_UNAVAILABLE`.
+  2. Added `RedisVelocityStore.degraded_local_fallback`, `active_backend` (`"redis"` | `"local_memory_fallback"`), and `get_status()` returning `velocity_backend`, `velocity_degraded_mode`, and `cooldown_remaining_seconds`, wired through `/api/v1/telecom/health`, `openapi.json`, and `frontend/lib/types/api.generated.ts`.
 - **Alternatives Considered:** Silent fallback on missing `.onnx` binary (rejected—silently drops ML recall on malformed container deploys).
 - **Trade-offs:** Deploying without a valid SHA-256 matched `.onnx` binary intentionally aborts worker boot instead of serving degraded heuristic-only verdicts.
 - **Relevant Files & Tests:** `sentinelflow/backend/app/telecom/onnx_engine.py`, `velocity_store.py`, `api/telecom.py`, `openapi.json`, `app/tests/test_telecom_gateway.py`
@@ -465,7 +472,7 @@
 
 ---
 
-### ED-22: Multi-Pass PII Redaction Ordering, 2000-Char Input Bounds, Atomic-Group ReDoS Prevention & Adversarial Pre-Completion Audit Protocol (`SF-015`)
+### ED-26B: Multi-Pass PII Redaction Ordering, 2000-Char Input Bounds, Atomic-Group ReDoS Prevention & Adversarial Pre-Completion Audit Protocol (`SF-015`)
 - **Classification:** `SENIOR / STAFF`
 - **Status:** `Remediated & Verified in Code & Tests`
 - **The Problem Encountered:** Initial `SF-015` (`eb9f9c7`) left four gaps caught during adversarial review:
@@ -511,3 +518,35 @@
 ### ED-30 · Phase 1 External SMS Fraud Dataset Audit Remains Blocked (`SF-022` / `AI-35`)
 - **Status:** `UNAVAILABLE / BLOCKED` (`sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json`, `docs/sf022_external_dataset_qualification_report.md`)
 - **Decision:** Audited 7 newly discovered 2024–2026 Hugging Face / Mendeley / Zenodo candidates (`redasers/difraud` `sms/` = `72.28%` normalized UCI #228 overlap; Mendeley `vmg875v4xs.1` = LLM-generated balanced classes; `ealvaradob`/`grephon777` = Mendeley `f45bkkt8pr.1` mirrors; `UniqueData` = 25-row `NC-ND` teaser; `PhishVN`/`Chichewa` = non-English/LLM/translated). Combined with 20 `SF-010`/`SF-011` routes, zero passed all 7 Class C gates. No holdout file was fabricated and frozen `SF-018` model weights (`824c6c2c...`, retained under `SF-019`) remain untouched.
+
+---
+
+### ED-31 · Strict ML Signal Validation & Degraded-Mode Fail-Open Policy (`SF-017`)
+- **Classification:** `SENIOR`
+- **Status:** `Remediated & Verified in Code & Tests` (`8afa901`)
+- **The Problem Encountered:** Downstream ONNX extraction or callers passing `NaN`, `±inf`, out-of-range floats, booleans, or malformed tensor shapes alongside `ml_signal_valid` risked either raising unhandled exceptions (dropping SMS traffic) or silently coercing failed ML inferences into `0.0` (`ALLOW`).
+- **Original Assumption:** Checking `math.isfinite` and clamping to `[0.0, 1.0]` inside the composite blender alone was assumed sufficient when upstream ONNX inference errored or returned non-finite outputs.
+- **Forensic Evidence (`8afa901`):** Reviewing failure paths across `onnx_engine.py`, `api/telecom.py`, and `evaluate_model.py` showed that conflating `P=0.0` (legitimate high-confidence benign signal) with unavailable/invalid ML outputs makes silent fail-allow indistinguishable from healthy inference in API responses, metrics, and offline evaluations.
+- **Solution Implemented:**
+  1. Defined explicit `MLSignalStatus = Literal["valid", "invalid", "unavailable", "degraded"]`, `InvalidMLSignalError(ValueError)`, `_validate_finite_float()`, `validate_ml_probability()`, and `extract_onnx_probabilities()` in `sentinelflow/backend/app/telecom/onnx_engine.py`, enforcing strict `InferenceResult` constructor invariants (`valid` requires finite `onnx_probability in [0, 1]`; `invalid`/`unavailable`/`degraded` require `onnx_probability=None` and `ml_signal_valid=False`).
+  2. Separated runtime gateway degraded fail-open (`DEGRADED_REVIEW_FLOOR = 0.40` routing flagged/ambiguous events to `FLAG` with `ml_signal_valid=false` and `ML FALLBACK` UI warning instead of silent `ALLOW` or HTTP 500) from offline `evaluate_model.py`, which raises hard errors on non-finite ONNX outputs (`test_sf017_offline_evaluation_rejects_invalid_onnx_outputs`).
+- **Alternatives Considered:** Silently returning `P = 0.0` on ONNX exceptions (creates blind fraud bypasses) or returning HTTP `500` on invalid model output (breaks availability on SMS ingress).
+- **Trade-offs:** Runtime gateway degrades gracefully to heuristics + `DEGRADED_REVIEW_FLOOR = 0.40`, while `/api/v1/ready` marks `READINESS_MODEL_UNAVAILABLE` (`503`) so orchestrators rotate unhealthy pods out.
+- **Relevant Files & Tests:** `sentinelflow/backend/app/telecom/onnx_engine.py`, `api/telecom.py`, `evaluate_model.py`, `telecom_metrics.py`, `app/tests/test_telecom_gateway.py` (`test_sf017_invalid_ml_signal_never_silently_defaults_to_allow`, `test_sf017r1_end_to_end_classify_decision_matrix`), `app/tests/test_telecom_eval_suite.py` (`test_sf017_offline_evaluation_rejects_invalid_onnx_outputs`)
+- **Lessons Learned:** Never represent a failed ML inference as `0.0`; carry an explicit state flag (`valid` vs `invalid`/`unavailable`/`degraded`), fail open with a conservative review floor online, and fail loudly during offline evaluation.
+
+---
+
+### ED-32 · Deterministic Cross-Platform TF-IDF Selection & ONNX Reproducibility (`SF-018` / `AI-31`)
+- **Classification:** `SENIOR`
+- **Status:** `Remediated & Verified in Code & Tests` (`27e2ec7`, `a9ddb17`, `edacd8f`)
+- **The Problem Encountered:** Identical Python code and locked dependencies produced slightly different `max_features=2500` TF-IDF vocabularies and ONNX model digests across operating systems / Python versions (Linux vs Windows; prior `d330466e...` `199,525 B` vs deterministic `824c6c2c...` `198,496 B`).
+- **Original Assumption:** Locking package versions (`scikit-learn==1.9.1`), setting `PYTHONHASHSEED=0`, and sorting ONNX `opset_import` were assumed sufficient for byte-identical cross-OS ONNX builds.
+- **Forensic Evidence (`27e2ec7`, `a9ddb17`):** Inspecting `sklearn.feature_extraction.text.CountVectorizer._limit_features()` revealed that scikit-learn trims tied term frequencies at the `max_features=2500` cutoff via `np.argsort` (unstable C qsort order depending on upstream hash/dict iteration order when `total_corpus_tf` ties occur).
+- **Solution Implemented:**
+  1. Subclassed `DeterministicTfidfVectorizer(TfidfVectorizer)` in `sentinelflow/backend/app/telecom/train_onnx_model.py`, overriding `_limit_features()` with canonical tie-breaking `DETERMINISTIC_VOCABULARY_TIE_BREAK_RULE = "(-total_tf, utf8_bytewise_term_lexicographic)"` (`(-float(tfs[idx]), index_to_term[idx].encode("utf-8"))`) and registered it with `skl2onnx.update_registered_converter`.
+  2. Exported frozen `sms_fraud_model.onnx` (`824c6c2c254791205184efadd8f0b2dc43f22e7222b411e75c2b99c340a9604b`, `198,496 B`) alongside refreshed 400-row parity (`f7bb0b9b...`, max prob diff `1.15e-07`, `400/400` verdict match) and Dev/Val / Nested OOF metrics (`0.9959` / `0.9563` ROC-AUC), plus an isolated CI portability matrix in `.github/workflows/ci.yml` (`test_sf018_clean_process_hashseed_invariance_and_vocabulary_manifest`, `test_sf018_nested_oof_inner_calibration_idf_isolation`).
+- **Alternatives Considered:** Increasing `max_features` above total unique terms (changes model capacity and memory budget) or accepting OS-specific SHA-256 checksums per runner (breaks cross-platform boot integrity checks).
+- **Trade-offs:** `DeterministicTfidfVectorizer._limit_features` couples explicitly to `scikit-learn==1.9.1`'s internal `_limit_features` signature (guarded directly by `test_sf018_sklearn_limit_features_contract_compatibility`).
+- **Relevant Files & Tests:** `sentinelflow/backend/app/telecom/train_onnx_model.py`, `.github/workflows/ci.yml`, `app/telecom/models/sms_fraud_model.onnx`, `app/tests/test_telecom_eval_suite.py` (`test_sf018_*`)
+- **Lessons Learned:** Unstable tie-breaking inside C library `argsort` calls breaks cross-OS reproducibility even under pinned `PYTHONHASHSEED=0`; enforce total deterministic sort keys before exporting ML artifacts.

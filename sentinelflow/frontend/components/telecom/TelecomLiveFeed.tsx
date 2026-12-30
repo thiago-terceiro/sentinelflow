@@ -345,6 +345,22 @@ export const TelecomLiveFeed = memo(({ initialFeed = [] }: Props) => {
                     >
                       {ev.verdict}
                     </span>
+                    {ev.is_warmup || ev.id.startsWith("evt_warmup_") ? (
+                      <span
+                        data-testid="warmup-seed-badge"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: "2px 6px",
+                          borderRadius: 4,
+                          background: "var(--panel)",
+                          color: "var(--foreground)",
+                          border: "1px solid var(--panel-border)",
+                        }}
+                      >
+                        WARMUP SEED
+                      </span>
+                    ) : null}
                     <span style={{ fontFamily: "monospace", color: "var(--foreground)" }}>
                       {ev.sender}
                     </span>

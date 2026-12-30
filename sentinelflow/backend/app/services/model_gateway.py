@@ -4,10 +4,12 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Protocol, TypeVar, cast, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, cast, runtime_checkable
 
 from app.config import Settings
+from app.services.trace_safety import sanitize_for_external_llm, sanitize_for_telemetry, sha256_text
 from pydantic import BaseModel, SecretStr
 
 try:
@@ -90,6 +92,24 @@ class _AIMessageLike(Protocol):
     content: object
 
 
+FallbackReason = Literal[
+    "provider_not_configured",
+    "provider_timeout",
+    "provider_error",
+    "invalid_structured_output",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class LLMCallFailure:
+    reason: FallbackReason
+    provider: str
+    configured_model: str
+    attempts: int
+    error_type: str | None = None
+    error_message: str | None = None
+
+
 @dataclass
 class LLMCallResult[SchemaT: BaseModel]:
     value: SchemaT
@@ -107,6 +127,134 @@ class LLMCallResult[SchemaT: BaseModel]:
     prompt_text: str
     output_text: str
     reasoning_text: str | None
+    attempts: int = 1
+
+
+_last_llm_failure: ContextVar[LLMCallFailure | None] = ContextVar(
+    "_last_llm_failure", default=None
+)
+
+
+def reset_last_llm_failure() -> None:
+    _last_llm_failure.set(None)
+
+
+def get_last_llm_failure() -> LLMCallFailure | None:
+    return _last_llm_failure.get()
+
+
+def _sanitize_provider_error(raw_error: str, *, api_key: str | None = None) -> str:
+    cleaned = raw_error or ""
+    if api_key:
+        cleaned = cleaned.replace(api_key, "[REDACTED_API_KEY]")
+    redacted, _ = sanitize_for_telemetry(cleaned)
+    collapsed = " ".join(redacted.split())
+    if len(collapsed) > 240:
+        return f"{collapsed[:237]}..."
+    return collapsed
+
+
+def _classify_exception_reason(exc: Exception) -> FallbackReason:
+    if (
+        isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+        or "timeout" in type(exc).__name__.lower()
+        or "timed out" in str(exc).lower()
+    ):
+        return "provider_timeout"
+    return "provider_error"
+
+
+@dataclass(slots=True)
+class _GatewayRuntimeState:
+    config_fingerprint: str
+    verified: bool
+    model_used: str | None
+    last_error: str | None
+    last_fallback_reason: FallbackReason | None
+
+
+_runtime_gateway_state: _GatewayRuntimeState | None = None
+
+
+def _config_fingerprint(settings: Any) -> str:
+    provider = str(getattr(settings, "MODEL_PROVIDER", "openai_compatible") or "openai_compatible")
+    model_name = str(getattr(settings, "MODEL_NAME", "gpt-4.1-mini") or "gpt-4.1-mini")
+    base_url = str(getattr(settings, "MODEL_BASE_URL", "") or "")
+    raw_key = getattr(settings, "OPENAI_API_KEY", None)
+    api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+    key_hash = sha256_text(api_key)
+    return sha256_text(f"{provider}|{model_name}|{base_url}|{key_hash}")
+
+
+def reset_gateway_runtime_status() -> None:
+    global _runtime_gateway_state
+    _runtime_gateway_state = None
+
+
+def _record_runtime_success(settings: Any, *, model_used: str) -> None:
+    global _runtime_gateway_state
+    _runtime_gateway_state = _GatewayRuntimeState(
+        config_fingerprint=_config_fingerprint(settings),
+        verified=True,
+        model_used=model_used,
+        last_error=None,
+        last_fallback_reason=None,
+    )
+
+
+def _record_runtime_failure(settings: Any, *, failure: LLMCallFailure) -> None:
+    global _runtime_gateway_state
+    _runtime_gateway_state = _GatewayRuntimeState(
+        config_fingerprint=_config_fingerprint(settings),
+        verified=False,
+        model_used=None,
+        last_error=failure.error_message or failure.reason,
+        last_fallback_reason=failure.reason,
+    )
+
+
+def get_gateway_runtime_status(settings: Any) -> dict[str, object]:
+    raw_key = getattr(settings, "OPENAI_API_KEY", None)
+    api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+    configured_model = str(getattr(settings, "MODEL_NAME", "gpt-4.1-mini") or "gpt-4.1-mini")
+    llm_configured = bool(api_key and ChatOpenAI is not None)
+    if not llm_configured:
+        return {
+            "llm_configured": False,
+            "llm_verified": False,
+            "execution_mode": "heuristic_fallback",
+            "model_name": "deterministic-heuristic",
+            "configured_model_name": configured_model,
+            "last_provider_error": None,
+        }
+    fingerprint = _config_fingerprint(settings)
+    state = _runtime_gateway_state
+    if state is None or state.config_fingerprint != fingerprint:
+        return {
+            "llm_configured": True,
+            "llm_verified": False,
+            "execution_mode": "configured_unverified",
+            "model_name": configured_model,
+            "configured_model_name": configured_model,
+            "last_provider_error": None,
+        }
+    if state.verified:
+        return {
+            "llm_configured": True,
+            "llm_verified": True,
+            "execution_mode": "live_llm",
+            "model_name": state.model_used or configured_model,
+            "configured_model_name": configured_model,
+            "last_provider_error": None,
+        }
+    return {
+        "llm_configured": True,
+        "llm_verified": False,
+        "execution_mode": "heuristic_fallback",
+        "model_name": "deterministic-heuristic",
+        "configured_model_name": configured_model,
+        "last_provider_error": state.last_error,
+    }
 
 
 class ModelGateway:
@@ -115,7 +263,10 @@ class ModelGateway:
 
     @property
     def enabled(self) -> bool:
-        return bool(self.settings.OPENAI_API_KEY and ChatOpenAI is not None)
+        raw_key = self.settings.OPENAI_API_KEY
+        return bool(
+            isinstance(raw_key, str) and raw_key.strip() and ChatOpenAI is not None
+        )
 
     async def generate_structured(
         self,
@@ -128,12 +279,23 @@ class ModelGateway:
         prompt_template_sha256: str,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> LLMCallResult[SchemaT] | None:
+        reset_last_llm_failure()
         chat_openai_cls = ChatOpenAI
-        if not self.enabled or chat_openai_cls is None or not self.settings.OPENAI_API_KEY:
+        raw_key = self.settings.OPENAI_API_KEY
+        api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        if not self.enabled or chat_openai_cls is None or not api_key:
+            _last_llm_failure.set(
+                LLMCallFailure(
+                    reason="provider_not_configured",
+                    provider=self.settings.MODEL_PROVIDER,
+                    configured_model=self.settings.MODEL_NAME,
+                    attempts=0,
+                )
+            )
             return None
         model = chat_openai_cls(
             model=self.settings.MODEL_NAME,
-            api_key=SecretStr(self.settings.OPENAI_API_KEY),
+            api_key=SecretStr(api_key),
             base_url=self.settings.MODEL_BASE_URL,
             timeout=self.settings.MODEL_TIMEOUT_SECONDS,
         )
@@ -142,9 +304,11 @@ class ModelGateway:
             _StructuredInvoker,
             model_any.with_structured_output(schema, include_raw=True),
         )
+        safe_system_prompt, _ = sanitize_for_external_llm(system_prompt)
+        safe_user_prompt, _ = sanitize_for_external_llm(user_prompt)
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
+            {"role": "system", "content": safe_system_prompt},
+            {"role": "user", "content": safe_user_prompt},
         ]
 
         attempts = self.settings.MODEL_MAX_RETRIES + 1
@@ -178,15 +342,16 @@ class ModelGateway:
                                 ):
                                     streamed_parsed_candidate = partial
                             delta_text = _extract_partial_delta_text(partial)
+                            safe_delta, _ = sanitize_for_telemetry(delta_text)
                             now_ts = time.monotonic()
                             if (
-                                delta_text
-                                and delta_text != last_delta_text
+                                safe_delta
+                                and safe_delta != last_delta_text
                                 and (now_ts - last_emit) >= 0.04
                             ):
                                 last_emit = now_ts
-                                last_delta_text = delta_text
-                                await on_delta(delta_text)
+                                last_delta_text = safe_delta
+                                await on_delta(safe_delta)
                         if last_delta_text:
                             await on_delta(last_delta_text)
                         coerced_stream = _coerce_to_schema(streamed_parsed_candidate, schema)
@@ -201,6 +366,28 @@ class ModelGateway:
                     raw_result_candidate = {"parsed": raw_result_candidate, "raw": None}
                 latency_ms = (time.monotonic() - start) * 1000.0
                 if not isinstance(raw_result_candidate, dict):
+                    failure = LLMCallFailure(
+                        reason="invalid_structured_output",
+                        provider=self.settings.MODEL_PROVIDER,
+                        configured_model=self.settings.MODEL_NAME,
+                        attempts=attempt + 1,
+                        error_type="StructuredOutputError",
+                        error_message="Provider response did not match required structured schema.",
+                    )
+                    _last_llm_failure.set(failure)
+                    _record_runtime_failure(self.settings, failure=failure)
+                    logger.warning(
+                        "LLM structured output was invalid; using deterministic fallback.",
+                        extra={
+                            "event": "llm_call_failed",
+                            "fallback_reason": failure.reason,
+                            "provider": self.settings.MODEL_PROVIDER,
+                            "model": self.settings.MODEL_NAME,
+                            "deployment_id": self.settings.MODEL_DEPLOYMENT_ID,
+                            "attempts": attempt + 1,
+                            "error": failure.error_message,
+                        },
+                    )
                     return None
                 raw_result: dict[str, object] = cast(dict[str, object], raw_result_candidate)
 
@@ -213,6 +400,39 @@ class ModelGateway:
                     parsed_candidate = raw_result
                 parsed = _coerce_to_schema(parsed_candidate, schema)
                 if parsed is None:
+                    parsing_error = raw_result.get("parsing_error")
+                    err_type = (
+                        type(parsing_error).__name__
+                        if isinstance(parsing_error, Exception)
+                        else "StructuredOutputError"
+                    )
+                    err_msg = (
+                        _sanitize_provider_error(str(parsing_error), api_key=api_key)
+                        if parsing_error is not None
+                        else "Provider response did not match required structured schema."
+                    )
+                    failure = LLMCallFailure(
+                        reason="invalid_structured_output",
+                        provider=self.settings.MODEL_PROVIDER,
+                        configured_model=self.settings.MODEL_NAME,
+                        attempts=attempt + 1,
+                        error_type=err_type,
+                        error_message=err_msg,
+                    )
+                    _last_llm_failure.set(failure)
+                    _record_runtime_failure(self.settings, failure=failure)
+                    logger.warning(
+                        "LLM structured output could not be parsed; using deterministic fallback.",
+                        extra={
+                            "event": "llm_call_failed",
+                            "fallback_reason": failure.reason,
+                            "provider": self.settings.MODEL_PROVIDER,
+                            "model": self.settings.MODEL_NAME,
+                            "deployment_id": self.settings.MODEL_DEPLOYMENT_ID,
+                            "attempts": attempt + 1,
+                            "error": err_msg,
+                        },
+                    )
                     return None
 
                 ai_msg_candidate = raw_result.get("raw")
@@ -238,6 +458,7 @@ class ModelGateway:
                 reasoning_value = response_metadata.get("reasoning")
                 reasoning_text = reasoning_value if isinstance(reasoning_value, str) else None
 
+                _record_runtime_success(self.settings, model_used=model_used)
                 return LLMCallResult(
                     value=parsed,
                     provider=self.settings.MODEL_PROVIDER,
@@ -251,21 +472,35 @@ class ModelGateway:
                     output_tokens=_as_int(usage.get("output_tokens")),
                     reasoning_tokens=reasoning_tokens,
                     latency_ms=round(latency_ms, 1),
-                    prompt_text=user_prompt,
+                    prompt_text=safe_user_prompt,
                     output_text=output_text,
                     reasoning_text=reasoning_text,
+                    attempts=attempt + 1,
                 )
             except Exception as exc:
                 if attempt == attempts - 1:
+                    reason = _classify_exception_reason(exc)
+                    sanitized_err = _sanitize_provider_error(str(exc), api_key=api_key)
+                    failure = LLMCallFailure(
+                        reason=reason,
+                        provider=self.settings.MODEL_PROVIDER,
+                        configured_model=self.settings.MODEL_NAME,
+                        attempts=attempts,
+                        error_type=type(exc).__name__,
+                        error_message=sanitized_err or type(exc).__name__,
+                    )
+                    _last_llm_failure.set(failure)
+                    _record_runtime_failure(self.settings, failure=failure)
                     logger.warning(
                         "LLM call failed after retries; using deterministic fallback.",
                         extra={
                             "event": "llm_call_failed",
+                            "fallback_reason": reason,
                             "provider": self.settings.MODEL_PROVIDER,
                             "model": self.settings.MODEL_NAME,
                             "deployment_id": self.settings.MODEL_DEPLOYMENT_ID,
                             "attempts": attempts,
-                            "error": str(exc),
+                            "error": sanitized_err,
                         },
                     )
                     return None

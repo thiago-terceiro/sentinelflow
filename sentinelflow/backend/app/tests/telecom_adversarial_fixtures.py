@@ -605,7 +605,10 @@ ADVERSARIAL_CORPUS: tuple[AdversarialCase, ...] = (
             "IRS FINAL NOTICE: Federal \u0430rrest w\u0430rrant pending for "
             "delinquent taxes. Call 1-800-555-0199."
         ),
-        rationale="Documented cross-script Cyrillic 'a' spoofing probe (evades regex, ML FLAG).",
+        rationale=(
+            "Mixed-script Cyrillic 'a' spoofing probe: raw ASCII TF-IDF alone drops without normalization, "
+            "caught post-SF-013 by detect_and_normalize_cyrillic_homoglyphs() + RULE:HOMOGLYPH_OBFUSCATION + RULE:TAX_ARREST_THREAT."
+        ),
     ),
     AdversarialCase(
         case_id="D09",

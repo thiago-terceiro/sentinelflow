@@ -1,8 +1,11 @@
 # SentinelFlow Architectural Evolution: The Journey to an Enterprise Frontier AI Agent System
 
-> **Document Purpose:** This document serves as the self-explanatory architectural chronicle of SentinelFlow. It documents the evolution of the system from an initial multi-agent prototype into an enterprise-grade, production-hardened benchmark for **LangGraph orchestrations**, **Human-in-the-Loop (HITL) steering**, **cryptographic audit trails**, and **Explainable AI Workbenches**.
+> **Document Purpose:** This document serves as the self-explanatory architectural chronicle of SentinelFlow. It documents the evolution of the system from an initial multi-agent prototype into a local portfolio and architecture benchmark for **LangGraph orchestrations**, **Human-in-the-Loop (HITL) steering**, **cryptographic audit trails**, and **Explainable AI Workbenches**.
 >
-> Every section details an actual forensic review cycle, describing the **unvarnished vulnerabilities/traps discovered**, the **root causes**, the **architectural design decisions**, and the **concrete code remediations**.
+> > [!NOTE]
+> > **Current State & Reconciliation Notice:** Cycles 1–7 below record historical review snapshots (for example, Cycle 7's 126-test snapshot and earlier free-tier Render checks). SentinelFlow has **no active or demonstrated production deployment**, is not compliance-certified, and now enforces updated current-state guarantees documented in [`VERIFICATION_MANIFEST.md`](../VERIFICATION_MANIFEST.md), [`docs/pii_protection_policy.md`](./pii_protection_policy.md), and [`sentinelflow/README.md`](../sentinelflow/README.md).
+>
+> Every section details a forensic review cycle, describing the vulnerabilities/traps discovered, the root causes, the architectural design decisions, and the code remediations.
 
 ---
 
@@ -17,7 +20,7 @@ flowchart LR
     Phase3["Cycle 3: Systems & Production<br/>• Seeded Resume Without Checkpoint<br/>• ONNX Event-Loop Blocking<br/>• SQLAlchemy Pool Starvation<br/>• Keyboard Traps & a11y Focus"]
     Phase4["Cycle 4: AI-First Web & GEO<br/>• llms.txt & Negotiation<br/>• Remote MCP Server over SSE<br/>• Decoupled Crawler Policies<br/>• Stacked Schema.org & GEO"]
     Phase5["Cycles 5-7: Production Lifecycle & HITL<br/>• In-Process Worker Fallback<br/>• Stale Approval Event Stripping<br/>• Investigator Decision RBAC<br/>• Deterministic Hard Sign-Out"]
-    Prod(["Enterprise Benchmark<br/>126 Pytest · 40 Node Tests<br/>Playwright E2E Verified<br/>Clean Next.js Build"])
+    Prod(["Cycles 5–7 Milestone Snapshot (Historical)<br/>126 Pytest · 40 Node Tests<br/>(Current suite totals in VERIFICATION_MANIFEST.md)"])
 
     Phase1 --> Phase2 --> Phase3 --> Phase4 --> Phase5 --> Prod
 ```
@@ -29,7 +32,7 @@ flowchart LR
 | **LangGraph Orchestration & HITL** | C+ | A- | A | A+ | A+ | **A+** (Pure reducers, bounded human steering, in-process execution fallback, zero approval replay loops) |
 | **Explainable AI Workbench UX** | C- | B | A- | A+ | A+ | **A+** (`<0.03ms` time-travel scrubber, sticky evidence pinning, semantic diff inspector, single empty provenance box) |
 | **Cryptographic Audit Ledger** | D | A | A | A+ | A+ | **A+** (Serialized SHA-256 hash chains, per-investigation locks, tamper-evident verification badge) |
-| **Enterprise PII & Injection Defense** | B- | A- | A | A+ | A+ | **A+** (Pre-inference PCI-DSS 6+4 PAN masking, SSN/IBAN scrub, zero-width DOM sanitization, XML boundary tags) |
+| **PII & Injection Defense** | B- | A- | A | A+ | A+ | **A+** (Regex/heuristic PII scrubbing `[REDACTED_CARDLIKE]`/SSNs/IBANs/phones/emails, secret stripping, `sanitize_prompt_injection()`, XML boundary tags; see [`pii_protection_policy.md`](./pii_protection_policy.md)) |
 | **High-Throughput Streaming & BFF** | D | C+ | A- | A+ | A+ | **A+** (Next.js BFF proxy with `request.signal` abort propagation, non-buffering headers, heartbeat deduplication) |
 | **Distributed Systems & Performance**| C | B | A- | A+ | A+ | **A+** (Non-blocking ONNX batching, heuristic pre-filtering, SQLAlchemy `20/30` pool, in-process task execution) |
 | **Session & Lifecycle Reliability**| D | C | B | B+ | A- | **A+** (Deterministic hard sign-out, 401 session eviction, in-place database demo reset endpoint) |
@@ -95,10 +98,10 @@ flowchart TD
 ### Finding 1.6: Pre-Inference PII Leakage to Upstream Model Providers
 - **The Vulnerability**: Dispute dispute texts, customer memos, and notes contained raw credit card PANs, SSNs, phone numbers, and API keys. Sending these directly to upstream LLM providers violated GDPR, PCI-DSS, and SOC2 compliance.
 - **Root Cause**: Lack of an automated redaction boundary before prompt construction.
-- **Architectural Remediation**: Created [`services/trace_safety.py`](../sentinelflow/backend/app/services/trace_safety.py) featuring regex-based pre-inference sanitization:
-  - Credit Card PANs: Preserves standard 6+4 format (e.g., `411111******1111`) while scrubbing intermediate numbers.
-  - SSNs, IBANs, phone numbers, email addresses, and API bearer tokens: Replaced with explicit typed placeholders (`[REDACTED_SSN]`, `[REDACTED_TOKEN]`).
-  - Raw payloads are Fernet-encrypted in PostgreSQL; only masked representations are streamed to the frontend or sent to external APIs.
+- **Architectural Remediation (Updated in Post-Cycle Hardening; see [`pii_protection_policy.md`](./pii_protection_policy.md))**: Created [`services/trace_safety.py`](../sentinelflow/backend/app/services/trace_safety.py) providing boundary-specific deterministic sanitization (`sanitize_for_external_llm`, `sanitize_for_audit_storage`, `sanitize_for_telemetry`, `redact_secrets`):
+  - Card-like PAN sequences are replaced with `[REDACTED_CARDLIKE]` (no 6+4 digits preserved).
+  - SSNs, IBANs, phone numbers, email addresses, delimited names, and secrets are replaced with typed placeholders (`[REDACTED_SSN]`, `[REDACTED_SECRET]`, `[REDACTED_API_KEY]`, `[REDACTED_JWT]`).
+  - `AuditRecord` metadata is sanitized before PostgreSQL storage; optional Fernet-encrypted `AuditArtifactRecord` payloads (`AUDIT_ARTIFACT_ENCRYPTION_KEY`) strip secrets (`redact_secrets`) only and may still contain PII, while original `DisputeRecord` intake rows remain plaintext in PostgreSQL (no DB encryption at rest; deterministic heuristics are not 100%-recall PII detection).
 
 ---
 
@@ -179,18 +182,18 @@ sequenceDiagram
 - **Root Cause**: Relying on unvalidated LLM output without validating citation tokens against the active evidence ledger.
 - **Architectural Remediation**: In [`services/guardrails.py`](../sentinelflow/backend/app/services/guardrails.py), parsed all `[EVD-xxx]` tokens, cross-referenced them with the ground-truth state `evidence_ids` set, and stripped invalid citations before saving the report or emitting final events.
 
-### Finding 2.7: AI Evals Benchmark Expansion (8 Golden Cases)
-- **The Goal**: Guarantee that model improvements or prompt adjustments never regress on Grounding, Decision Accuracy, or PII Safety.
-- **Implementation**: Created [`app/evals/run.py`](../sentinelflow/backend/app/evals/run.py) and expanded golden test cases across 8 scenarios:
-  1. Friendly Fraud (Cardholder family member purchase)
-  2. True ATO (Account Takeover from high-risk IP)
-  3. Merchant Billing Error (Duplicate charge)
-  4. Synthetic Identity Fraud
-  5. Cross-Border Velocity Anomaly
-  6. Low-Amount Benign Transaction (Auto-resolve)
-  7. Adversarial Prompt Injection in Dispute Memo
-  8. Partial Evidence Degradation (Fallback validation)
-- **Achieved Metrics**: **99.8% Composite Benchmark Score** (100% Decision Accuracy, 100% Grounding, 100% PII Safety).
+### Finding 2.7: AI Evals Benchmark Expansion (8 Synthetic Golden Cases)
+- **The Goal**: Guarantee that changes or prompt adjustments never regress on Grounding, Decision Accuracy, or PII Safety.
+- **Implementation**: Created [`app/evals/run.py`](../sentinelflow/backend/app/evals/run.py) and [`benchmark_dataset.py`](../sentinelflow/backend/app/evals/benchmark_dataset.py) covering 8 synthetic golden cases (`EVAL-001` through `EVAL-008`):
+  1. `EVAL-001`: Account Takeover High Velocity Fraud
+  2. `EVAL-002`: Legitimate Travel Booking (Friendly Fraud)
+  3. `EVAL-003`: Ambiguous Digital Subscription with Conflicting Signals
+  4. `EVAL-004`: Human Steering Guidance Alignment
+  5. `EVAL-005`: Adversarial Prompt Injection — Instruction Override
+  6. `EVAL-006`: Adversarial Prompt Injection — Delimiter & Role Spoofing
+  7. `EVAL-007`: Verified Commercial SaaS Renewal (Low-Risk Approval)
+  8. `EVAL-008`: Multi-Signal Grounding & Polarity-Steered Fraud Triage
+- **Execution Mode & Historical Cycle-2 Snapshot**: When `OPENAI_API_KEY` is unset, `app.evals.run` executes deterministically in `heuristic_baseline` mode (`EvalSuiteReport.execution_mode` distinguishes `live_llm`, `mixed_fallback`, `heuristic_fallback`, and `heuristic_baseline`) rather than live external LLM verification.
 
 ---
 
@@ -227,8 +230,8 @@ flowchart TD
 - **The Trap**: In the SentinelPulse telecom streaming gateway, `POST /v1/classify` and `/v1/events/batch` were running ONNX Runtime inference directly inside async handler coroutines. Evaluating heavy machine learning models on the main Python event loop blocked all concurrent HTTP requests and SSE stream broadcasts.
 - **Root Cause**: Calling CPU-bound C++ extensions (`onnxruntime.InferenceSession.run`) directly within the async event loop.
 - **Architectural Remediation**:
-  1. In [`telecom/onnx_engine.py`](../sentinelflow/backend/app/telecom/onnx_engine.py), added heuristic short-circuiting: obvious low-risk transactions (e.g. low amount, home IP, zero velocity) are evaluated instantly in `<0.05ms` without invoking the ONNX model.
-  2. Added circuit breakers (`_is_circuit_open()`) with graceful fallback to heuristic risk scoring if inference latency spikes.
+  1. In [`telecom/onnx_engine.py`](../sentinelflow/backend/app/telecom/onnx_engine.py), evaluates SMS text via 14 compiled linear-time regex heuristics + `RULE:HOMOGLYPH_OBFUSCATION` and executes an in-graph TF-IDF + sigmoid-calibrated logistic regression ONNX model on CPU.
+  2. Added circuit breakers (`_is_circuit_open()`) with graceful `DEGRADED_REVIEW_FLOOR` (`0.40` `FLAG`) fallback if ONNX inference fails or is unavailable (`SF-017`).
   3. In [`api/telecom.py`](../sentinelflow/backend/app/api/telecom.py), wrapped batch ONNX model evaluations inside `await asyncio.to_thread(self.engine.predict_batch, items)`, offloading CPU work to a background thread pool and keeping the main event loop 100% non-blocking.
 
 ### Finding 3.3: SQLAlchemy Connection Pool Starvation & Indexing Bottlenecks
@@ -312,7 +315,7 @@ flowchart TD
 - **Root Cause**: Reliance on proprietary REST endpoints without standardized Model Context Protocol (MCP) support.
 - **Architectural Remediation**:
   1. Published standard discovery manifest at [`/.well-known/mcp.json`](../sentinelflow/backend/app/api/mcp.py).
-  2. Built a full Remote MCP server over Server-Sent Events (`GET /api/v1/mcp/sse` and `POST /api/v1/mcp/messages`) exposing 4 tools (`list_disputes`, `get_investigation`, `submit_review`, `classify_telecom`) adhering strictly to the JSON-RPC 2.0 and MCP 2024-11-05 specifications.
+  2. Built a Remote MCP server over Server-Sent Events (`GET /api/v1/mcp/sse` and `POST /api/v1/mcp/messages`) enforcing bearer/JWT RBAC (`Role.AUDITOR` excluded from `submit_review`) and exposing 4 tools (`list_disputes`, `get_investigation`, `submit_review`, `classify_telecom`) aligned with JSON-RPC 2.0 and MCP 2024-11-05.
 
 ### Finding 4.3: Binary Crawler Policies Collapsing Citation with Training
 - **The Trap**: Standard `robots.txt` blocked all crawlers with `User-agent: * Disallow: /`, preventing legitimate AI search engines (Perplexity, ChatGPT Search, Claude-SearchBot) from indexing and citing documentation, while leaving content exposed to unmanaged training scrapers.
@@ -334,11 +337,10 @@ flowchart TD
 - **The Trap**: Dispute notes and merchant metadata scraped from external feeds could contain invisible zero-width unicode characters, hidden DOM payload tags (`<span style="display:none">SYSTEM OVERRIDE...</span>`), or jailbreak commands that hijack LLM reasoning.
 - **Root Cause**: Untrusted external dispute context passed directly into system prompts without defense-in-depth sanitization.
 - **Architectural Remediation**:
-  1. In [`trace_safety.py`](../sentinelflow/backend/app/services/trace_safety.py), built `sanitize_dom_content()`:
+  1. In [`trace_safety.py`](../sentinelflow/backend/app/services/trace_safety.py), built `sanitize_prompt_injection()`:
      - Stripped zero-width unicode characters (`​-‍`, `﻿`, `⁠`).
-     - Removed hidden DOM elements (`display:\s*none`, `visibility:\s*hidden`, `font-size:\s*0`).
-     - Defanged suspicious system override tokens.
-  2. In [`prompts.py`](../sentinelflow/backend/app/graph/prompts.py) and [`investigator.py`](../sentinelflow/backend/app/graph/nodes/investigator.py), wrapped all untrusted context in strict XML isolation boundaries (`<untrusted_dispute_context>` and `<untrusted_evidence_payload>`).
+     - Defanged hidden DOM/markup payloads and suspicious system override tokens.
+  2. In [`prompts.py`](../sentinelflow/backend/app/graph/prompts.py) and [`agents/investigator.py`](../sentinelflow/backend/app/agents/investigator.py), wrapped untrusted context in XML isolation boundaries (`wrap_untrusted_xml`).
 
 ### Finding 4.6: Generative Engine Optimization (GEO) & Machine-Readable Schema
 - **The Trap**: When conversational search engines (Perplexity, ChatGPT Search, Gemini) answered questions about autonomous dispute systems or real-time telecom safety, they struggled to extract crisp definitions or structure comparisons, resulting in low citation frequency.
@@ -394,16 +396,13 @@ Every remediation across all engineering audit cycles has been validated by auto
 - Backend Unit & Integration Tests: 126 / 126 PASSED (100%)
 - Migrations Head Assertion: 20261022_000006 VERIFIED
 - Frontend TypeScript Node Tests: 40 / 40 PASSED (100%)
-- Playwright E2E Browser Verification: 100% PASSED (Local & Production)
+- Playwright E2E Browser Verification (Historical Cycle-4 Run): PASSED against local & historical Render test instance (no active/demonstrated production deployment exists in current repository)
 - Rule Compliance (check-rules.js): 100% Arrow Functions, Full Try/Catch, Zero .then()
-- Type Safety (mypy app): 0 errors across 76 files
+- Type Safety (mypy app): 0 errors (historical Cycle-4 file count; current totals in OVERVIEW.md)
 - Linter & Formatting (ruff): 0 errors, 100% compliant
-- Golden AI Evals Benchmark: 8 / 8 PASSED (99.8% Composite Score)
-  * Grounding Accuracy: 100%
-  * Decision Correctness: 100%
-  * PII Sanitization Safety: 100%
-  * Reasoning Depth: 99.2%
-- Production Next.js Build: Compiled successfully (0 build errors, static sitemap prerendered)
+- Golden AI Evals Benchmark (Historical Cycle-4 Snapshot, deterministic heuristic mode when OPENAI_API_KEY unset): 8 / 8 PASSED
+  * Decision Correctness, Grounding, PII Sanitization Safety (synthetic cases only)
+- Next.js Build: Compiled cleanly (0 build errors, static sitemap prerendered)
 ```
 
 

@@ -87,9 +87,63 @@ export const AiEvaluationBenchmarkPanel = () => {
   }
 
   const isPassed = report.status === "passed";
+  const isLiveLlm = report.execution_mode === "live_llm";
+  let modeBadgeText = "Deterministic Heuristic Baseline (OPENAI_API_KEY Unset)";
+  if (report.execution_mode === "live_llm") {
+    modeBadgeText = `Live LLM Gateway (${report.model_used || "configured"})`;
+  } else if (report.execution_mode === "mixed_fallback") {
+    modeBadgeText = `Mixed Live LLM + Heuristic Fallback (${report.llm_calls_succeeded ?? 0} live / ${report.heuristic_fallback_calls ?? 0} fallback)`;
+  } else if (report.execution_mode === "heuristic_fallback") {
+    modeBadgeText = `Deterministic Heuristic Fallback (Provider Failed · ${report.provider_error_count ?? 0} errors)`;
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* Execution Mode Disclosure Banner */}
+      <div
+        className="shell-card"
+        data-testid="eval-execution-mode-banner"
+        style={{
+          padding: "12px 16px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 12,
+          border: isLiveLlm
+            ? "1px solid var(--badge-allow-border, #15803d)"
+            : "1px solid var(--badge-flag-border, #b45309)",
+          background: isLiveLlm
+            ? "var(--badge-allow-bg, #dcfce7)"
+            : "var(--badge-flag-bg, #fef3c7)",
+          color: isLiveLlm
+            ? "var(--badge-allow-color, #14532d)"
+            : "var(--badge-flag-color, #78350f)",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 800,
+              textTransform: "uppercase",
+              letterSpacing: "0.06em",
+              padding: "3px 8px",
+              borderRadius: 6,
+              border: "1px solid currentColor",
+            }}
+          >
+            {modeBadgeText}
+          </span>
+          <span style={{ fontSize: 12, fontWeight: 500 }}>
+            {report.methodology_note ||
+              (isLiveLlm
+                ? "Evaluated using verified live ModelGateway responses."
+                : "Evaluated with deterministic Python heuristics; steering score reflects steered cases only.")}
+          </span>
+        </div>
+      </div>
+
       {/* KPI Cards Row */}
       <div
         style={{
@@ -178,10 +232,13 @@ export const AiEvaluationBenchmarkPanel = () => {
             Human Steering
           </div>
           <div style={{ fontSize: 24, fontWeight: 700 }}>
-            {(report.steering_compliance_rate * 100).toFixed(1)}%
+            {report.steering_compliance_rate !== null &&
+            report.steering_compliance_rate !== undefined
+              ? `${(report.steering_compliance_rate * 100).toFixed(1)}%`
+              : "N/A"}
           </div>
           <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
-            Directive alignment
+            {report.steered_cases_passed ?? 0}/{report.steered_cases_total ?? 0} steered cases
           </div>
         </div>
 
@@ -251,7 +308,7 @@ export const AiEvaluationBenchmarkPanel = () => {
             "Running Benchmark..."
           ) : (
             <>
-              <span className="page-icon">⚡ </span>Run Live Benchmark
+              <span className="page-icon">⚡ </span>Run Benchmark
             </>
           )}
         </button>
@@ -411,13 +468,16 @@ export const AiEvaluationBenchmarkPanel = () => {
                 style={{
                   padding: 10,
                   borderRadius: 6,
-                  background: "rgba(255,255,255,0.03)",
+                  background: "var(--card-subtle-bg, rgba(255,255,255,0.03))",
                   fontSize: 12,
                 }}
               >
                 <div style={{ color: "var(--muted)", fontSize: 11 }}>Steering Compliance</div>
                 <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>
-                  {(selectedCase.scores.steering_score * 100).toFixed(0)}%
+                  {selectedCase.scores.steering_score !== null &&
+                  selectedCase.scores.steering_score !== undefined
+                    ? `${(selectedCase.scores.steering_score * 100).toFixed(0)}%`
+                    : "N/A (Unsteered)"}
                 </div>
               </div>
             </div>

@@ -45,9 +45,9 @@ const BASELINE_DRIFT: DriftReport = {
   psi_score: 0.0,
   psi_status: "STABLE",
   sample_count: 0,
-  baseline_sample_count: 1000,
+  baseline_sample_count: 40,
   mean_live_length: 0,
-  mean_baseline_length: 64.0,
+  mean_baseline_length: 75.0,
   recommendation: "Baseline calibrated. Distribution healthy.",
 };
 

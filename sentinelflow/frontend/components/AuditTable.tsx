@@ -1,5 +1,6 @@
 "use client";
 
+import { formatAuditActor, isAuditRecordRedacted } from "@/lib/audit";
 import type { AuditRecord } from "@/lib/types";
 
 type Props = {
@@ -35,12 +36,14 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
       const isLLM =
         r.event_name === "investigation.llm_iteration" ||
         r.event_name === "investigation.synthesis";
+      const actorDisplay = formatAuditActor(r);
+      const isProtected = isAuditRecordRedacted(r);
 
       return (
         <tr
           key={r.id}
           style={{
-            borderBottom: "1px solid rgba(255,255,255,0.04)",
+            borderBottom: "1px solid var(--panel-border)",
             transition: "background 0.15s ease",
           }}
         >
@@ -52,7 +55,7 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
               style={{
                 padding: "3px 8px",
                 borderRadius: 6,
-                background: isLLM ? "var(--accent-soft)" : "rgba(255,255,255,0.06)",
+                background: isLLM ? "var(--accent-soft)" : "var(--card-subtle-bg)",
                 color: isLLM ? "var(--accent)" : "inherit",
                 fontSize: 12,
                 fontWeight: isLLM ? 600 : 400,
@@ -61,7 +64,7 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
               {r.event_name}
             </span>
           </td>
-          <td style={{ padding: "12px", color: "var(--muted)" }}>{r.actor}</td>
+          <td style={{ padding: "12px", color: "var(--muted)" }}>{actorDisplay}</td>
           <td
             style={{ padding: "12px", fontSize: 12, color: "var(--muted)" }}
             suppressHydrationWarning
@@ -72,13 +75,19 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
             <span
               style={{
                 fontSize: 11,
+                fontWeight: 600,
                 padding: "2px 6px",
                 borderRadius: 4,
-                background: r.is_redacted ? "rgba(34,197,94,0.15)" : "rgba(255,255,255,0.05)",
-                color: r.is_redacted ? "var(--success)" : "var(--muted)",
+                background: isProtected
+                  ? "var(--badge-allow-bg, #dcfce7)"
+                  : "var(--card-subtle-bg, rgba(0,0,0,0.04))",
+                color: isProtected ? "var(--badge-allow-color, #14532d)" : "var(--muted)",
+                border: isProtected
+                  ? "1px solid var(--badge-allow-border, #15803d)"
+                  : "1px solid var(--panel-border)",
               }}
             >
-              {r.is_redacted ? "✓ Protected" : "Safe"}
+              {isProtected ? "✓ Protected" : "Safe"}
             </span>
           </td>
           <td
@@ -94,6 +103,8 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
           <td style={{ padding: "12px", textAlign: "right" }}>
             <div style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
               <button
+                type="button"
+                aria-label={`Inspect Trace for record #${r.sequence_no} (${r.event_name})`}
                 onClick={() => onSelectRecord(r)}
                 style={{
                   padding: "4px 10px",
@@ -103,7 +114,7 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
                   justifyContent: "center",
                   borderRadius: 6,
                   border: "1px solid var(--panel-border)",
-                  background: "rgba(255,255,255,0.04)",
+                  background: "var(--card-subtle-bg, rgba(255,255,255,0.04))",
                   color: "inherit",
                   fontSize: 12,
                   fontWeight: 600,
@@ -113,6 +124,8 @@ export const AuditTable = ({ records, isLoading, onSelectRecord, onOpenCorrectio
                 Inspect Trace
               </button>
               <button
+                type="button"
+                aria-label={`Flag / Correct record #${r.sequence_no} (${r.event_name})`}
                 onClick={() => onOpenCorrection(r)}
                 style={{
                   padding: "4px 10px",

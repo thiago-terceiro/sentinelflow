@@ -439,7 +439,7 @@ export const InvestigationConsole = ({ disputeId }: Props) => {
                 </p>
               </div>
               <span style={{ fontSize: 12, fontFamily: "monospace", color: "var(--accent)" }}>
-                React 19 RSC · streamUI Spec
+                Client-Side Structured Artifact Stream
               </span>
             </div>
 

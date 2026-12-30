@@ -404,7 +404,7 @@ def test_onnx_predict_proba_batch_vectorized() -> None:
 
 @pytest.mark.asyncio
 async def test_telecom_warmup_realistic_ratio_and_reset_endpoint() -> None:
-    """Verifies warmup threat ratio (~7.5%) and permanent reset via POST /api/v1/telecom/reset."""
+    """Verifies warmup stays isolated in warmup diagnostics and reset clears state cleanly."""
     from app.api.telecom import seed_telecom_warmup
     from app.telecom.telecom_metrics import get_metrics_tracker
 
@@ -417,21 +417,48 @@ async def test_telecom_warmup_realistic_ratio_and_reset_endpoint() -> None:
         summary_resp = await client.get("/api/v1/telecom/metrics/summary")
         assert summary_resp.status_code == 200
         summary = summary_resp.json()
-        assert summary["total_requests"] == 40
-        assert summary["fraud_rate_pct"] == 7.5
-        assert summary["verdicts"] == {"allow": 37, "flag": 1, "block": 2}
+        assert summary["total_requests"] == 0
+        assert summary["live_event_count"] == 0
+        assert summary["warmup_event_count"] == 40
+        assert summary["throughput_eps"] == 0.0
+        assert summary["fraud_rate_pct"] == 0.0
+        assert summary["verdicts"] == {"allow": 0, "flag": 0, "block": 0}
+        assert summary["ml_signal_counts"] == {
+            "valid": 0,
+            "invalid": 0,
+            "unavailable": 0,
+            "degraded": 0,
+        }
+        assert summary["latency"] == {
+            "p50_ms": 0.0,
+            "p90_ms": 0.0,
+            "p95_ms": 0.0,
+            "p99_ms": 0.0,
+            "avg_ms": 0.0,
+        }
+        assert summary["recent_feed"] == []
+        assert summary["warmup"]["completed"] is True
+        assert summary["warmup"]["event_count"] == 40
+        assert summary["warmup"]["verdicts"] == {"allow": 37, "flag": 1, "block": 2}
+        assert summary["warmup"]["latency"]["p50_ms"] > 0.0
 
         drift_resp = await client.get("/api/v1/telecom/drift")
         assert drift_resp.status_code == 200
         drift = drift_resp.json()
         assert drift["status"] == "HEALTHY"
         assert drift["psi_status"] == "STABLE"
+        assert drift["sample_count"] == 0
+        assert drift["baseline_sample_count"] == 40
+        assert drift["mean_baseline_length"] == 75.0
+        assert drift["psi_score"] == 0.0
 
         reset_resp = await client.post("/api/v1/telecom/reset")
         assert reset_resp.status_code == 200
         reset_data = reset_resp.json()
         assert reset_data["status"] == "cleared"
         assert reset_data["metrics"]["total_requests"] == 0
+        assert reset_data["metrics"]["warmup_event_count"] == 0
+        assert reset_data["metrics"]["warmup"]["completed"] is False
         assert reset_data["metrics"]["recent_feed"] == []
 
         # Subsequent summary poll must NOT re-seed warmup events after reset
@@ -439,10 +466,235 @@ async def test_telecom_warmup_realistic_ratio_and_reset_endpoint() -> None:
         assert after_resp.status_code == 200
         after_data = after_resp.json()
         assert after_data["total_requests"] == 0
+        assert after_data["warmup_event_count"] == 0
         assert after_data["recent_feed"] == []
 
         # Restore warmup state for any subsequent tests
         seed_telecom_warmup(force=True)
+
+
+def _prom_sample_value(metric: Any, sample_name: str, **labels: str) -> float:
+    for family in metric.collect():
+        for sample in family.samples:
+            if sample.name == sample_name and all(
+                sample.labels.get(k) == v for k, v in labels.items()
+            ):
+                return float(sample.value)
+    return 0.0
+
+
+@pytest.mark.asyncio
+async def test_warmup_does_not_contaminate_live_metrics_percentiles_prometheus_or_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proves warmup never alters live p50/p95/p99, counts, Prometheus metrics, or drift stats."""
+    from app.api import telecom as telecom_api
+    from app.telecom.telecom_metrics import (
+        TELECOM_LATENCY_SECONDS,
+        TELECOM_ML_SIGNAL_EVENTS_TOTAL,
+        TELECOM_ONNX_INFERENCE_SECONDS,
+        TELECOM_REQUESTS_TOTAL,
+        TELECOM_WARMUP_EVENTS_TOTAL,
+        get_metrics_tracker,
+    )
+
+    tracker = get_metrics_tracker()
+    drift = get_drift_monitor()
+
+    try:
+        # 1. Verify exact latency percentiles (p50/p90/p95/p99/avg) and counts match with vs without warmup
+        known_events = [
+            ("evt_real_1", "ALLOW", 0.05, 10.0),
+            ("evt_real_2", "ALLOW", 0.08, 12.0),
+            ("evt_real_3", "ALLOW", 0.11, 14.0),
+            ("evt_real_4", "FLAG", 0.52, 18.0),
+            ("evt_real_5", "BLOCK", 0.91, 25.0),
+        ]
+
+        tracker.reset()
+        drift.reset()
+        for eid, verdict, score, lat in known_events:
+            tracker.record_event(
+                event_id=eid,
+                sender="+1415***0001",
+                recipient="+1415***9999",
+                message="Sample message",
+                verdict=verdict,
+                fraud_score=score,
+                latency_ms=lat,
+                signals=["ML:BENIGN_CLASSIFICATION"],
+                carrier="verizon wireless",
+                onnx_latency_ms=0.05,
+                is_warmup=False,
+            )
+        summary_without_warmup = tracker.get_summary()
+
+        tracker.reset()
+        drift.reset()
+        prom_before = {
+            "allow": _prom_sample_value(
+                TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="ALLOW"
+            ),
+            "flag": _prom_sample_value(
+                TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="FLAG"
+            ),
+            "block": _prom_sample_value(
+                TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="BLOCK"
+            ),
+            "ml_valid": _prom_sample_value(
+                TELECOM_ML_SIGNAL_EVENTS_TOTAL,
+                "telecom_ml_signal_events_total",
+                status="valid",
+            ),
+            "lat_count": _prom_sample_value(
+                TELECOM_LATENCY_SECONDS, "telecom_latency_seconds_count"
+            ),
+            "lat_sum": _prom_sample_value(TELECOM_LATENCY_SECONDS, "telecom_latency_seconds_sum"),
+            "onnx_count": _prom_sample_value(
+                TELECOM_ONNX_INFERENCE_SECONDS, "telecom_onnx_inference_seconds_count"
+            ),
+            "warmup_total": _prom_sample_value(
+                TELECOM_WARMUP_EVENTS_TOTAL, "telecom_warmup_events_total"
+            ),
+        }
+
+        telecom_api.seed_telecom_warmup(force=True)
+
+        assert _prom_sample_value(
+            TELECOM_WARMUP_EVENTS_TOTAL, "telecom_warmup_events_total"
+        ) == prom_before["warmup_total"] + 40
+        assert (
+            _prom_sample_value(TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="ALLOW")
+            == prom_before["allow"]
+        )
+        assert (
+            _prom_sample_value(TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="FLAG")
+            == prom_before["flag"]
+        )
+        assert (
+            _prom_sample_value(TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="BLOCK")
+            == prom_before["block"]
+        )
+        assert (
+            _prom_sample_value(
+                TELECOM_ML_SIGNAL_EVENTS_TOTAL,
+                "telecom_ml_signal_events_total",
+                status="valid",
+            )
+            == prom_before["ml_valid"]
+        )
+        assert (
+            _prom_sample_value(TELECOM_LATENCY_SECONDS, "telecom_latency_seconds_count")
+            == prom_before["lat_count"]
+        )
+        assert (
+            _prom_sample_value(TELECOM_LATENCY_SECONDS, "telecom_latency_seconds_sum")
+            == prom_before["lat_sum"]
+        )
+        assert (
+            _prom_sample_value(
+                TELECOM_ONNX_INFERENCE_SECONDS, "telecom_onnx_inference_seconds_count"
+            )
+            == prom_before["onnx_count"]
+        )
+        assert drift.evaluate_drift(force=True).sample_count == 0
+
+        for eid, verdict, score, lat in known_events:
+            tracker.record_event(
+                event_id=eid,
+                sender="+1415***0001",
+                recipient="+1415***9999",
+                message="Sample message",
+                verdict=verdict,
+                fraud_score=score,
+                latency_ms=lat,
+                signals=["ML:BENIGN_CLASSIFICATION"],
+                carrier="verizon wireless",
+                onnx_latency_ms=0.05,
+                is_warmup=False,
+            )
+        summary_with_warmup = tracker.get_summary()
+
+        assert summary_with_warmup["total_requests"] == summary_without_warmup["total_requests"] == 5
+        assert summary_with_warmup["live_event_count"] == 5
+        assert summary_with_warmup["warmup_event_count"] == 40
+        assert summary_with_warmup["verdicts"] == summary_without_warmup["verdicts"]
+        assert summary_with_warmup["fraud_rate_pct"] == summary_without_warmup["fraud_rate_pct"]
+        assert summary_with_warmup["ml_signal_counts"] == summary_without_warmup["ml_signal_counts"]
+        assert summary_with_warmup["latency"] == summary_without_warmup["latency"]
+        assert [ev["id"] for ev in summary_with_warmup["recent_feed"]] == [
+            ev["id"] for ev in summary_without_warmup["recent_feed"]
+        ]
+
+        # 2. Verify live HTTP /v1/classify throughput, counts, and drift match with vs without warmup
+        stub_metrics = MagicMock(
+            velocity_10s=1,
+            velocity_60s=1,
+            velocity_1h=1,
+            carrier="verizon wireless",
+            carrier_risk=0.05,
+            ip_count_60s=1,
+            signals=[],
+            risk_contribution=0.0,
+        )
+        stub_store = MagicMock()
+
+        async def _fake_vel(*_args: Any, **_kwargs: Any) -> Any:
+            return stub_metrics
+
+        stub_store.record_and_evaluate = _fake_vel
+        stub_store.get_status.return_value = {
+            "velocity_backend": "redis",
+            "velocity_degraded_mode": False,
+            "circuit_cooldown_seconds": 30.0,
+            "cooldown_remaining_seconds": 0.0,
+        }
+        monkeypatch.setattr("app.api.telecom.get_velocity_store", lambda: stub_store)
+
+        live_requests = [
+            {
+                "sender": "+14155552671",
+                "recipient": "+14155559801",
+                "carrier": "Verizon Wireless",
+                "message": "Your verification code is 492018.",
+            },
+            {
+                "sender": "+15550001234",
+                "recipient": "+14155559802",
+                "carrier": "TextNow",
+                "message": "URGENT: Account suspended! Verify immediately at http://bit.ly/fix-now",
+            },
+        ]
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await client.post("/api/v1/telecom/reset")
+            for payload in live_requests:
+                assert (await client.post("/v1/classify", json=payload)).status_code == 200
+            http_sum_no_warmup = (await client.get("/api/v1/telecom/metrics/summary")).json()
+            http_drift_no_warmup = (await client.get("/api/v1/telecom/drift")).json()
+
+            tracker.reset()
+            drift.reset()
+            telecom_api.seed_telecom_warmup(force=True)
+            for payload in live_requests:
+                assert (await client.post("/v1/classify", json=payload)).status_code == 200
+            http_sum_with_warmup = (await client.get("/api/v1/telecom/metrics/summary")).json()
+            http_drift_with_warmup = (await client.get("/api/v1/telecom/drift")).json()
+
+        assert http_sum_with_warmup["total_requests"] == http_sum_no_warmup["total_requests"] == 2
+        assert http_sum_with_warmup["verdicts"] == http_sum_no_warmup["verdicts"]
+        assert http_sum_with_warmup["fraud_rate_pct"] == http_sum_no_warmup["fraud_rate_pct"]
+        assert http_sum_with_warmup["ml_signal_counts"] == http_sum_no_warmup["ml_signal_counts"]
+        assert http_sum_with_warmup["warmup_event_count"] == 40
+        assert http_sum_no_warmup["warmup_event_count"] == 0
+        assert http_drift_with_warmup == http_drift_no_warmup
+        assert http_drift_with_warmup["sample_count"] == 2
+    finally:
+        tracker.reset()
+        drift.reset()
+        telecom_api._warmup_seeded = False
+        telecom_api.seed_telecom_warmup(force=True)
 
 
 def test_composite_scoring_math_and_benign_suppression() -> None:

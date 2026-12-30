@@ -24,7 +24,6 @@ const sourceLabel = (origin: Evidence["origin"]) => {
 
 const formatCategory = (category: string): string => {
   const map: Record<string, string> = {
-    carrier_telecom: "Carrier & Telecom Signals",
     device_fingerprint: "Device Intelligence",
     transaction_history: "Transaction Ledger",
     merchant_profile: "Merchant Risk Profile",
@@ -39,12 +38,11 @@ const formatCategory = (category: string): string => {
 
 const formatProvenance = (provenance: string): string => {
   const map: Record<string, string> = {
-    "tools.telecom_carrier.query_ss7": "Telecom SS7 Routing Audit",
+    "postgres:disputes.attributes.transaction": "Dispute Transaction Record (Postgres)",
+    "postgres:disputes.attributes.customer": "Cardholder Profile (Postgres)",
+    "postgres:disputes.attributes.device": "Device Telemetry (Postgres)",
+    "postgres:disputes.attributes.merchant": "Merchant Profile (Postgres)",
     "app.tools.db.query": "Database Record Lookup",
-    "analyzer.fraud_scoring": "Fraud Risk Engine",
-    "tools.device.fingerprint": "Device Fingerprint Service",
-    "tools.transaction.lookup": "Core Banking Gateway",
-    "tools.merchant.profile": "Merchant Risk Directory",
   };
   return map[provenance] ?? provenance.replace(/^tools\./, "").replace(/^app\./, "");
 };

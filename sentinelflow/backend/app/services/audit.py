@@ -12,6 +12,11 @@ from app.config import get_settings
 from app.db.models import AuditArtifactRecord, AuditRecord, InvestigationRecord
 from app.errors import AppError, NotFoundError
 from app.security import Principal, Role
+from app.services.trace_safety import (
+    redact_secrets,
+    sanitize_for_audit_storage,
+    sanitize_narrative_pii,
+)
 from cryptography.fernet import Fernet, InvalidToken
 from opentelemetry import trace
 from sqlalchemy import select
@@ -171,6 +176,8 @@ def project_payload_for_roles(payload: dict[str, Any], roles: set[Role]) -> dict
             "response_id",
             "iteration",
             "used_heuristic",
+            "execution_mode",
+            "fallback_reason",
             "recommendation",
             "confidence",
         }
@@ -191,20 +198,25 @@ async def record_audit_event(
     payload_without_raw = {
         key: value for key, value in payload.items() if key != RAW_ARTIFACT_PAYLOAD_KEY
     }
+    sanitized_payload, payload_changed = sanitize_for_audit_storage(payload_without_raw)
+    if "redaction_applied" in sanitized_payload and payload_changed:
+        sanitized_payload["redaction_applied"] = True
     artifact_id: str | None = None
+    safe_raw_artifact: dict[str, str] | None = None
     if raw_artifact is not None:
+        safe_raw_artifact = {key: redact_secrets(val)[0] for key, val in raw_artifact.items()}
         if fernet is None:
-            payload_without_raw["raw_artifact_encrypted"] = False
-            payload_without_raw["raw_artifact_unavailable_reason"] = "encryption_not_configured"
+            sanitized_payload["raw_artifact_encrypted"] = False
+            sanitized_payload["raw_artifact_unavailable_reason"] = "encryption_not_configured"
         else:
             artifact_id = str(uuid4())
-            payload_without_raw["raw_artifact_id"] = artifact_id
-            payload_without_raw["raw_artifact_encrypted"] = True
-            payload_without_raw["raw_artifact_key_id"] = key_id
+            sanitized_payload["raw_artifact_id"] = artifact_id
+            sanitized_payload["raw_artifact_encrypted"] = True
+            sanitized_payload["raw_artifact_key_id"] = key_id
 
     trace_id, span_id = _trace_correlation()
     payload_with_context: dict[str, Any] = {
-        **payload_without_raw,
+        **sanitized_payload,
         "trace_id": trace_id,
         "span_id": span_id,
     }
@@ -256,7 +268,7 @@ async def record_audit_event(
                 )
                 session.add(record)
                 if (
-                    raw_artifact is not None
+                    safe_raw_artifact is not None
                     and fernet is not None
                     and artifact_id is not None
                     and key_id
@@ -264,7 +276,7 @@ async def record_audit_event(
                     if hasattr(session, "flush"):
                         await session.flush()
                     ciphertext = fernet.encrypt(
-                        _canonical_payload(raw_artifact).encode("utf-8")
+                        _canonical_payload(safe_raw_artifact).encode("utf-8")
                     ).decode("utf-8")
                     session.add(
                         AuditArtifactRecord(
@@ -486,14 +498,22 @@ async def create_audit_correction(
     superseded = await session.get(AuditRecord, supersedes_event_id)
     if superseded is None or superseded.investigation_id != investigation_id:
         raise NotFoundError("AUDIT_EVENT_NOT_FOUND", "Audit event was not found.")
+    safe_note, note_names = sanitize_narrative_pii(note)
+    safe_reason_code, all_names = sanitize_narrative_pii(
+        reason_code, extra_name_tokens=note_names
+    )
+    if all_names - note_names:
+        safe_note, _ = sanitize_narrative_pii(safe_note, extra_name_tokens=all_names)
+    redaction_applied = (safe_reason_code != reason_code) or (safe_note != note)
     return await record_audit_event(
         session,
         actor=actor,
         event_name="investigation.audit_correction",
         payload={
             "supersedes_event_id": supersedes_event_id,
-            "reason_code": reason_code,
-            "note": note,
+            "reason_code": safe_reason_code,
+            "note": safe_note,
+            "redaction_applied": redaction_applied,
             "superseded_event_name": superseded.event_name,
         },
         dispute_id=superseded.dispute_id,

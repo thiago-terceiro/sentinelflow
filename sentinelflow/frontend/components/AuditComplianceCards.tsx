@@ -5,10 +5,28 @@ import type { AuditIntegrity } from "@/lib/types";
 type Props = {
   integrity: AuditIntegrity | null;
   recordCount: number;
+  isLoading?: boolean;
 };
 
-export const AuditComplianceCards = ({ integrity, recordCount }: Props) => {
-  const isChainValid = integrity?.valid !== false;
+export const AuditComplianceCards = ({ integrity, recordCount, isLoading = false }: Props) => {
+  const isVerified = !isLoading && integrity?.valid === true;
+  const isFailed = !isLoading && integrity?.valid === false;
+  const scopedInvPrefix = integrity?.investigation_id
+    ? `${integrity.investigation_id.slice(0, 14)} · `
+    : "";
+
+  let chainDotColor = "var(--muted)";
+  let chainStatusText = "Hash chain not yet verified (select an investigation)";
+  if (isLoading) {
+    chainDotColor = "var(--accent)";
+    chainStatusText = "Verifying hash chain...";
+  } else if (isVerified) {
+    chainDotColor = "var(--success)";
+    chainStatusText = `Hash Chain Verified Unbroken (${scopedInvPrefix}${integrity.checked_records} rows)`;
+  } else if (isFailed) {
+    chainDotColor = "var(--danger)";
+    chainStatusText = "Hash Chain Integrity Failure";
+  }
 
   return (
     <div className="audit-compliance-grid">
@@ -30,12 +48,11 @@ export const AuditComplianceCards = ({ integrity, recordCount }: Props) => {
               width: 8,
               height: 8,
               borderRadius: "50%",
-              background: isChainValid ? "var(--success)" : "var(--danger)",
+              background: chainDotColor,
+              flexShrink: 0,
             }}
           />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>
-            {integrity?.valid ? "Hash Chain Verified Unbroken" : "Append-Only Hash Chained"}
-          </span>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>{chainStatusText}</span>
         </div>
       </div>
 
@@ -53,15 +70,17 @@ export const AuditComplianceCards = ({ integrity, recordCount }: Props) => {
         </p>
         <span
           style={{
+            display: "inline-block",
             fontSize: 12,
-            padding: "3px 8px",
+            padding: "4px 8px",
             borderRadius: 6,
-            background: "var(--accent-soft)",
-            color: "var(--accent)",
+            background: "var(--panel)",
+            color: "var(--foreground)",
+            border: "1px solid var(--panel-border)",
             fontWeight: 600,
           }}
         >
-          Redaction Policy: pii_redaction_v1
+          Redaction Engine: trace_safety (9 PII & Injection Rules)
         </span>
       </div>
 

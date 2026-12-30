@@ -78,6 +78,13 @@ test("getStructuredDataGraph returns valid JSON-LD graph with stacked schema", (
     assert.equal(howTo?.name, "How to Investigate a Transaction Dispute with SentinelFlow");
     assert.ok(Array.isArray(howTo?.step));
     assert.equal(howTo?.step.length, 5);
+
+    const faqJson = JSON.stringify(faq?.mainEntity ?? []);
+    assert.ok(faqJson.includes("~0.063ms p50"));
+    assert.ok(faqJson.includes("actor_id, actor_role, event_name, payload"));
+    const howToJson = JSON.stringify(howTo?.step ?? []);
+    assert.ok(howToJson.includes("deny"));
+    assert.ok(!howToJson.includes("reject"));
   } catch (err) {
     assert.fail(err instanceof Error ? err.message : String(err));
   }

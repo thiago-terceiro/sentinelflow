@@ -7,9 +7,9 @@ argument-hint: "gateway, onnx, redis, concurrency, or scrubber"
 # SentinelFlow Performance Tuning Skill
 
 ## When To Use
-- Profiling SentinelPulse toward its architectural $< 15\text{ ms}$ p95 HTTP target (distinguishing internal `_process_single_message()` Boundary A from caller-observed HTTP Boundary B, where the 2,000-char end-to-end HTTP `<15ms` target is NOT ESTABLISHED—passing loopback `conc=1` in `e12734d` [`6.228–7.633 ms`] after failing in `cb64ff2` [`17.259–17.793 ms`], and exceeding `15 ms` on shared-loop `conc=4, 8`)
-- Profiling ONNX CPU AVX-512 inference latency ($< 0.1\text{ ms}$)
-- Verifying Redis sliding-window velocity aggregation in a single pipeline ($< 2.0\text{ ms}$)
+- Profiling SentinelPulse toward its architectural $< 15\text{ ms}$ p95 HTTP target (distinguishing internal `_process_single_message()` Boundary A [`9.1255 ms p95` @ 2k chars with real Redis] from caller-observed HTTP Boundary B [`W=4` `C=8` mixed `11.235 ms p95` @ `666.01 RPS`, but cold starts `25.3–50.2 ms` and `C=16` `34.265 ms p95` exceed `15 ms`—a universal `<15ms` HTTP target is NOT ESTABLISHED])
+- Profiling single-thread pinned (`intra_op=1, inter_op=1`) ONNX CPU AVX-512 inference latency (`0.067 ms p50 / 0.176 ms p95` isolated)
+- Verifying Redis sliding-window velocity aggregation in a single non-transactional pipeline (measured ~0.5–3.6 ms local Docker redis:7-alpine RTT; production cluster unvalidated)
 - Benchmarking frontend state scrubber time-travel derivation ($< 0.03\text{ ms}$ per step)
 
 ## Procedure

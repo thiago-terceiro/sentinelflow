@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from fastapi import FastAPI
@@ -9,10 +10,96 @@ from opentelemetry.instrumentation.fastapi import (  # pyright: ignore[reportMis
     FastAPIInstrumentor,
 )
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.trace import Status
 
 from app.config import get_settings
+from app.services.trace_safety import (
+    sanitize_for_telemetry,
+    sanitize_structured_payload,
+    sanitize_url_for_telemetry,
+)
+
+_HTTP_HEADER_SANITIZE_PATTERNS: list[str] = [
+    r"^authorization$",
+    r"^proxy-authorization$",
+    r"^cookie$",
+    r"^set-cookie$",
+    r"^x-api-key$",
+    r".*secret.*",
+    r".*token.*",
+]
+
+
+def sanitize_span_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Sanitizes OpenTelemetry span/event attributes before export."""
+    if not attributes:
+        return {}
+    sanitized, _ = sanitize_structured_payload(dict(attributes), context="telemetry")
+    return sanitized if isinstance(sanitized, dict) else {}
+
+
+def sanitize_readable_span(span: ReadableSpan) -> ReadableSpan:
+    """Returns a copy of a ReadableSpan with attributes, events, and status sanitized."""
+    safe_attrs = sanitize_span_attributes(span.attributes)
+    safe_events = [
+        Event(
+            name=ev.name,
+            attributes=sanitize_span_attributes(ev.attributes),
+            timestamp=ev.timestamp,
+        )
+        for ev in span.events
+    ]
+    raw_status = span.status
+    if raw_status.description:
+        safe_desc, _ = sanitize_for_telemetry(raw_status.description)
+        safe_status = Status(raw_status.status_code, safe_desc)
+    else:
+        safe_status = raw_status
+    return ReadableSpan(
+        name=span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=safe_attrs,
+        events=safe_events,
+        links=span.links,
+        kind=span.kind,
+        status=safe_status,
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
+class SanitizingSpanExporter(SpanExporter):
+    """Wraps an OpenTelemetry SpanExporter to strip PII and secrets from spans."""
+
+    def __init__(self, inner: SpanExporter) -> None:
+        self._inner = inner
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        return self._inner.export([sanitize_readable_span(span) for span in spans])
+
+    def shutdown(self) -> None:
+        self._inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return self._inner.force_flush(timeout_millis)
+
+
+def record_safe_exception(span: trace.Span, exc: BaseException) -> None:
+    """Records a sanitized exception summary on an active span without raw PII/secrets."""
+    safe_message, _ = sanitize_for_telemetry(str(exc))
+    span.set_status(trace.StatusCode.ERROR, safe_message or type(exc).__name__)
+    span.add_event(
+        "exception",
+        attributes={
+            "exception.type": type(exc).__name__,
+            "exception.message": safe_message or type(exc).__name__,
+        },
+    )
 
 
 def _build_exporter_headers(raw_headers: str | None) -> dict[str, str] | None:
@@ -44,9 +131,11 @@ def _configure_trace_provider() -> None:
         )
         provider.add_span_processor(
             BatchSpanProcessor(
-                OTLPSpanExporter(
-                    endpoint=traces_url,
-                    headers=_build_exporter_headers(settings.OTEL_EXPORTER_OTLP_HEADERS),
+                SanitizingSpanExporter(
+                    OTLPSpanExporter(
+                        endpoint=traces_url,
+                        headers=_build_exporter_headers(settings.OTEL_EXPORTER_OTLP_HEADERS),
+                    )
                 )
             )
         )
@@ -55,7 +144,10 @@ def _configure_trace_provider() -> None:
 
 def configure_telemetry(app: FastAPI) -> None:
     _configure_trace_provider()
-    FastAPIInstrumentor.instrument_app(app)
+    FastAPIInstrumentor.instrument_app(
+        app,
+        http_capture_headers_sanitize_fields=_HTTP_HEADER_SANITIZE_PATTERNS,
+    )
 
 
 def configure_worker_telemetry() -> None:
@@ -64,8 +156,9 @@ def configure_worker_telemetry() -> None:
 
 def telemetry_operator_status() -> dict[str, Any]:
     settings = get_settings()
-    exporter_endpoint = settings.OTEL_EXPORTER_OTLP_ENDPOINT
-    exporter_configured = bool(exporter_endpoint)
+    raw_endpoint = settings.OTEL_EXPORTER_OTLP_ENDPOINT
+    exporter_endpoint = sanitize_url_for_telemetry(raw_endpoint) if raw_endpoint else None
+    exporter_configured = bool(raw_endpoint)
     headers = _build_exporter_headers(settings.OTEL_EXPORTER_OTLP_HEADERS)
 
     probe_emitted = False
@@ -82,7 +175,7 @@ def telemetry_operator_status() -> dict[str, Any]:
         else:
             probe_emitted = True
     except Exception as exc:  # pragma: no cover - defensive status endpoint.
-        probe_error = str(exc)
+        probe_error, _ = sanitize_for_telemetry(str(exc))
 
     status = "ok"
     if not exporter_configured:

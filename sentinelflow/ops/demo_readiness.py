@@ -99,7 +99,7 @@ def main() -> int:
 
     health_status, health_body = _http_json(f"{base}/api/v1/health")
     ready_status, ready_body = _http_json(f"{base}/api/v1/ready")
-    assert health_status == 200 and health_body == {"status": "ok"}, health_body
+    assert health_status == 200 and health_body.get("status") == "ok", health_body
     assert ready_status == 200 and ready_body == {"status": "ready"}, ready_body
 
     # Reset telecom state cleanly for deterministic demo replay

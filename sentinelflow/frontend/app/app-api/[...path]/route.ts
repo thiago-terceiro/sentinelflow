@@ -71,7 +71,10 @@ const proxy = async (request: NextRequest, parts: string[]): Promise<Response> =
     );
   }
 
-  const isPublicRoute = parts[0] === "telecom" || (parts[0] === "disputes" && parts[1] === "reset");
+  const isPublicRoute =
+    parts[0] === "telecom" ||
+    (parts[0] === "disputes" && parts[1] === "reset") ||
+    (parts[0] === "health" && parts.length === 1 && request.method === "GET");
   const token = resolveCallerToken(request);
   if (!token && !isPublicRoute) {
     return Response.json(

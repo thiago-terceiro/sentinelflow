@@ -159,6 +159,20 @@ export const getLatestEvaluation = async (): Promise<EvalSuiteReport> => {
   return request<EvalSuiteReport>("/evals/latest");
 };
 
+export type BackendHealthStatus = {
+  status: string;
+  llm_configured?: boolean;
+  llm_verified?: boolean;
+  execution_mode?: "live_llm" | "configured_unverified" | "heuristic_fallback" | string;
+  model_name?: string;
+  configured_model_name?: string;
+  last_provider_error?: string | null;
+};
+
+export const getBackendHealth = async (): Promise<BackendHealthStatus> => {
+  return request<BackendHealthStatus>("/health");
+};
+
 export const triggerEvaluationRun = async (): Promise<EvalSuiteReport> => {
   return request<EvalSuiteReport>("/evals/run", { method: "POST" });
 };

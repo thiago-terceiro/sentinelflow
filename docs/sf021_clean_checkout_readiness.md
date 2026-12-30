@@ -19,10 +19,10 @@
 
 | Endpoint | Behavior Verified | Failure Code (HTTP 503) |
 |---|---|---|
-| `GET /api/v1/health` | Fast process liveness (`{"status": "ok"}`); responds `200` even when DB, Redis, or ONNX model initialization fails so orchestrators distinguish process liveness from readiness. | N/A |
+| `GET /api/v1/health` | Fast process liveness (`{"status": "ok", "llm_configured": <bool>, "execution_mode": "live_llm" \| "configured_unverified" \| "heuristic_fallback", "model_name": <str>}`); responds `200` even when DB, Redis, or ONNX model initialization fails (`lifespan()` initializes ONNX first and logs/skips `seed_telecom_warmup()` on cold-boot failure so liveness stays `200`). | N/A |
 | `GET /api/v1/ready` | Verifies lifespan startup completion, DB `SELECT 1`, required PostgreSQL tables, ONNX `InferenceSession` availability, and (in `production`) LLM key + PostgreSQL checkpointer + Redis `PING`. | `READINESS_STARTING`, `READINESS_SCHEMA_MISSING`, `READINESS_MODEL_UNAVAILABLE`, `READINESS_PROVIDER_NOT_CONFIGURED`, `READINESS_CHECKPOINTER_INVALID`, `READINESS_QUEUE_UNAVAILABLE` |
 
-Unit coverage in `sentinelflow/backend/app/tests/test_health_readiness.py` (`8 passed`) explicitly tests healthy, `READINESS_STARTING`, `READINESS_SCHEMA_MISSING`, `READINESS_MODEL_UNAVAILABLE`, and production dependency-unavailable states.
+Unit coverage in `sentinelflow/backend/app/tests/test_health_readiness.py` (`9 passed`) explicitly tests healthy, `READINESS_STARTING`, `READINESS_SCHEMA_MISSING`, `READINESS_MODEL_UNAVAILABLE` (including cold-boot `lifespan()` ONNX init failure), and production dependency-unavailable states.
 
 ---
 

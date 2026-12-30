@@ -5,10 +5,8 @@ import { AnalyzerSummary } from "@/lib/types";
 
 const formatAnalyzer = (name: string): string => {
   const map: Record<string, string> = {
-    fraud_scoring: "Fraud Risk Scoring Engine",
-    device_intelligence: "Device Fingerprint & IP Intelligence",
-    identity_crosscheck: "Identity & Profile Cross-Check",
-    telecom_velocity: "Telecom SS7 Velocity Monitor",
+    fraud_pattern: "Fraud Pattern Analyzer",
+    device_fingerprint: "Device Fingerprint Analyzer",
   };
   return map[name] ?? name.replace(/_/g, " ");
 };

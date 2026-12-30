@@ -13,6 +13,7 @@ from app.schemas.investigation import InvestigationRun
 from app.security import Role
 from app.services.audit import record_audit_event
 from app.services.investigations import schedule_resume, to_run
+from app.services.trace_safety import sanitize_for_external_llm
 
 router = APIRouter(tags=["approvals"])
 
@@ -34,7 +35,12 @@ async def resume_investigation(
             message="Investigation is not awaiting approval.",
             status_code=409,
         )
-    scheduled = await schedule_resume(record.id, decision.model_dump())
+    safe_comment, _ = sanitize_for_external_llm(decision.comment)
+    safe_guidance = sanitize_for_external_llm(decision.guidance)[0] if decision.guidance else None
+    safe_decision = decision.model_copy(
+        update={"comment": safe_comment, "guidance": safe_guidance}
+    )
+    scheduled = await schedule_resume(record.id, safe_decision.model_dump())
     if not scheduled:
         raise AppError(
             code="INVESTIGATION_ALREADY_RUNNING",
@@ -54,9 +60,9 @@ async def resume_investigation(
     approval_record = ApprovalRecord(
         user_id=principal.user_id,
         role=sorted(role.value for role in principal.roles)[0],
-        decision=decision.decision,
-        comment=decision.comment,
-        guidance=decision.guidance,
+        decision=safe_decision.decision,
+        comment=safe_decision.comment,
+        guidance=safe_decision.guidance,
         timestamp=datetime.now(UTC),
         dispute_id=record.dispute_id,
         investigation_id=record.id,

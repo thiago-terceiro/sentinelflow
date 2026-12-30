@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,11 @@ from app.telecom.onnx_engine import (
     normalize_heuristic_text,
 )
 from app.telecom.train_onnx_model import train_and_export_model
+from app.telecom.verify_manifest import (
+    PINNED_HEAD_COMMITTED_ARTIFACTS,
+    ManifestVerificationError,
+    verify_manifest,
+)
 
 
 def test_held_out_dataset_integrity_and_categorization() -> None:
@@ -2429,6 +2435,26 @@ def test_documentation_metric_and_mirror_synchronization() -> None:
             "docs/sf011_class_c_acquisition_and_qualification.md",
             "docs/sf011_class_c_acquisition_and_qualification.md",
         ),
+        (
+            "docs/sf019_unseen_family_generalization_report.md",
+            "docs/sf019_unseen_family_generalization_report.md",
+        ),
+        (
+            "docs/sf020_production_runtime_validation.md",
+            "docs/sf020_production_runtime_validation.md",
+        ),
+        (
+            "docs/sf021_clean_checkout_readiness.md",
+            "docs/sf021_clean_checkout_readiness.md",
+        ),
+        (
+            "docs/sf022_external_dataset_qualification_report.md",
+            "docs/sf022_external_dataset_qualification_report.md",
+        ),
+        (
+            "docs/latency_boundary_audit.md",
+            "docs/latency_boundary_audit.md",
+        ),
     ]
     for root_rel, mirror_rel in mirrored_pairs:
         root_bytes = (workspace_root / root_rel).read_bytes()
@@ -2444,7 +2470,7 @@ def test_documentation_metric_and_mirror_synchronization() -> None:
         digest = str(metrics[key])
         assert digest in report_text, f"docs/ml_evaluation_report.md missing active {key}: {digest}"
 
-    # 3. Forbidden claims must not appear in primary documentation
+    # 3. Forbidden claims and stale SF-020 figures must not appear in primary documentation
     forbidden_phrases = (
         "strictly monotonic",
         "untouched 400-message",
@@ -2464,6 +2490,62 @@ def test_documentation_metric_and_mirror_synchronization() -> None:
         for phrase in forbidden_phrases:
             assert phrase not in doc_lower, (
                 f"Forbidden historical phrase {phrase!r} found in {rel_path}"
+            )
+
+    sf020_path = canonical["model"].resolve().parents[1] / "sf020_runtime_benchmark.json"
+    sf020 = json.loads(sf020_path.read_text(encoding="utf-8"))
+    active_rps = str(sf020["sustained_load"]["throughput_rps"])
+    active_c8_p95 = str(sf020["sustained_load"]["boundary_b_http_ms"]["p95"])
+    active_c16_max_p95 = str(sf020["run_to_run_variation"]["concurrency_16"]["http_p95_max_ms"])
+    for rel_path in (
+        "docs/sf020_production_runtime_validation.md",
+        "sentinelflow/README.md",
+        "SYSTEM_DESIGN.md",
+    ):
+        doc_text = (workspace_root / rel_path).read_text(encoding="utf-8")
+        for expected_val in (active_rps, active_c8_p95, active_c16_max_p95):
+            assert expected_val in doc_text, (
+                f"{rel_path} missing active SF-020 metric {expected_val}"
+            )
+
+    stale_sf020_values = ("672.56", "4.782", "9.638", "21.754")
+    for rel_path in (
+        "README.md",
+        "sentinelflow/README.md",
+        "SYSTEM_DESIGN.md",
+        "OVERVIEW.md",
+        "PROJECT_CONTEXT.md",
+        "VERIFICATION_MANIFEST.md",
+        "docs/architecture.md",
+        ".agents/skills/sentinelflow-performance-tuning/SKILL.md",
+        ".github/skills/sentinelflow-performance-tuning/SKILL.md",
+    ):
+        doc_text = (workspace_root / rel_path).read_text(encoding="utf-8")
+        for stale_val in stale_sf020_values:
+            assert stale_val not in doc_text, (
+                f"Stale pre-SF-020 figure {stale_val!r} found in {rel_path}"
+            )
+
+    stale_test_counts = (
+        "268 backend tests",
+        "268 passing backend tests",
+        "268 Pytest",
+        "42 tracked",
+        "42 Node Tests",
+        "48 locally",
+    )
+    for rel_path in (
+        "README.md",
+        "sentinelflow/README.md",
+        "SYSTEM_DESIGN.md",
+        "OVERVIEW.md",
+        "PROJECT_CONTEXT.md",
+        "docs/architecture.md",
+    ):
+        doc_text = (workspace_root / rel_path).read_text(encoding="utf-8")
+        for stale_count in stale_test_counts:
+            assert stale_count not in doc_text, (
+                f"Stale pre-SF-028 test count {stale_count!r} found in {rel_path}"
             )
 
     # 4. System Capability & Readiness Matrix must appear in README.md, sentinelflow/README.md, and SYSTEM_DESIGN.md
@@ -2902,3 +2984,466 @@ def test_sf022_qualification_ledger_blocks_fabricated_class_c_holdout() -> None:
     canonical = get_canonical_artifact_paths()
     onnx_sha = hashlib.sha256(canonical["model"].read_bytes()).hexdigest()
     assert onnx_sha == ledger["frozen_model_references_sf018_retained"]["frozen_onnx_model_sha256"]
+
+    conclusion = str(ledger.get("conclusion", ""))
+    assert "frozen SF-018 model (retained under SF-019 no-change decision)" in conclusion
+    assert "frozen SF-019 model" not in conclusion
+
+    metrics = json.loads(canonical["metrics"].read_text(encoding="utf-8"))
+    tba = metrics["threshold_and_base_rate_analysis"]
+    explanatory_text = " ".join(
+        [
+            str(tba.get("scope_and_limitations_note", "")),
+            *(
+                f"{item.get('evidence', '')} {item.get('permitted_interpretation', '')}"
+                for item in tba.get("evidence_interpretation_boundaries", [])
+            ),
+        ]
+    )
+    assert "28.92%" not in explanatory_text
+    assert "21.74%" not in explanatory_text
+
+
+def test_verification_manifest_sha256_digests_match_committed_artifacts() -> None:
+    """SF-027.3 / SF-029.4: Enforces VERIFICATION_MANIFEST.md parity against baseline and current HEAD."""
+    from app.telecom.verify_manifest import PINNED_BASE_HEAD_SHA1
+
+    workspace_root = Path(__file__).resolve().parents[4]
+    git_available = (workspace_root / ".git").exists() and shutil.which("git") is not None
+    report = verify_manifest(
+        workspace_root,
+        check_git_head=True,
+        require_git=git_available,
+        check_pinned=True,
+        check_retired_root_docs=True,
+    )
+
+    assert report.verified_count >= 13
+    assert report.pinned_committed_verified == len(PINNED_HEAD_COMMITTED_ARTIFACTS)
+    assert report.historical_baseline_sha1 == PINNED_BASE_HEAD_SHA1
+    assert report.historical_working_tree_entries == (
+        report.verified_count - report.pinned_committed_verified
+    )
+
+    if git_available:
+        assert report.git_head_checked is True
+        assert report.historical_baseline_checked is True
+        assert (
+            report.current_committed_entries + report.current_working_tree_entries
+            == report.verified_count
+        )
+        committed_entries = [
+            entry
+            for entry in report.entries
+            if entry.rel_path in PINNED_HEAD_COMMITTED_ARTIFACTS
+        ]
+        assert len(committed_entries) == len(PINNED_HEAD_COMMITTED_ARTIFACTS)
+        assert all(
+            entry.current_git_status == "committed_head_match" for entry in committed_entries
+        )
+        assert all(entry.baseline_status == "baseline_match" for entry in committed_entries)
+        if report.git_head_sha1 == PINNED_BASE_HEAD_SHA1:
+            assert report.current_committed_entries == len(PINNED_HEAD_COMMITTED_ARTIFACTS)
+            assert report.current_modified_entries == 4
+            assert report.current_untracked_entries == 1
+
+
+def test_verification_manifest_guard_detects_tampering_and_head_drift(tmp_path: Path) -> None:
+    """Negative guard: verify_manifest rejects byte edits, bad hashes, missing files, and HEAD drift."""
+    for retired in ("AUDIT_REPORT.md", "AUDIT_MANIFEST.md"):
+        (tmp_path / retired).write_text("See VERIFICATION_MANIFEST.md\n", encoding="utf-8")
+    archive_dir = tmp_path / "docs" / "archive" / "2026-11-06-dfdaaf64"
+    archive_dir.mkdir(parents=True)
+    (archive_dir / "AUDIT_REPORT.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+    (archive_dir / "AUDIT_MANIFEST.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+
+    # Populate valid sizes for the 8 pinned artifacts without loading real repo artifacts in tmp_path
+    pinned_blobs: dict[str, bytes] = {}
+    rows: list[str] = []
+    # Note: fake workspace tests tampering & HEAD drift using check_pinned=False so arbitrary
+    # synthetic bytes work cleanly alongside one full check on pinned schema format.
+    synthetic_paths: list[tuple[str, bytes, str]] = [
+        ("sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx", b"onnx-bytes", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/ml_metrics.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/benchmark_predictions_400.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/oof_predictions.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/dataset_inventory.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/sf019_generalization_comparison.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json", b"{}\n", "Committed at 846f7ae"),
+        ("sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json", b"{\"wt\":1}\n", "Modified vs 846f7ae"),
+        ("docs/latency_boundary_audit_results.json", b"{}\n", "Untracked at 846f7ae"),
+        ("sentinelflow/backend/app/evals/eval_report_latest.json", b"{\"eval\":1}\n", "Modified vs 846f7ae"),
+        ("sentinelflow/frontend/public/llms.txt", b"# llms\n", "Modified vs 846f7ae"),
+        ("sentinelflow/frontend/public/llms-full.txt", b"# llms-full\n", "Modified vs 846f7ae"),
+    ]
+    for rel_path, content, git_state in synthetic_paths:
+        target = tmp_path / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        sha = hashlib.sha256(content).hexdigest()
+        pinned_blobs[rel_path] = content
+        rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | {git_state} |")
+
+    manifest_header = "> - **Historical Audit Baseline Commit:** `" + ("a" * 40) + "`\n\n"
+    manifest_body = manifest_header + "\n".join(rows) + "\n"
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(manifest_body, encoding="utf-8")
+
+    def clean_head_loader(_root: Path, rel_path: str) -> bytes | None:
+        if rel_path == "docs/latency_boundary_audit_results.json":
+            return None
+        if rel_path in {
+            "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json",
+            "sentinelflow/backend/app/evals/eval_report_latest.json",
+            "sentinelflow/frontend/public/llms.txt",
+            "sentinelflow/frontend/public/llms-full.txt",
+        }:
+            return b"prior-head-bytes"
+        return pinned_blobs[rel_path]
+
+    ok = verify_manifest(
+        tmp_path,
+        check_git_head=True,
+        check_pinned=False,
+        check_retired_root_docs=True,
+        git_blob_loader=clean_head_loader,
+        baseline_blob_loader=clean_head_loader,
+    )
+    assert ok.verified_count == 13
+    assert ok.git_head_checked is True
+    assert ok.historical_baseline_checked is True
+    assert ok.current_committed_entries == 8
+    assert ok.current_modified_entries == 4
+    assert ok.current_untracked_entries == 1
+
+    # 1. Detect modified disk byte in tracked artifact
+    eval_file = tmp_path / "sentinelflow/backend/app/evals/eval_report_latest.json"
+    original_eval = eval_file.read_bytes()
+    eval_file.write_bytes(b"{\"eval\":2}\n")
+    with pytest.raises(ManifestVerificationError, match="SHA-256 mismatch|Size mismatch"):
+        verify_manifest(tmp_path, check_git_head=False, check_pinned=False)
+    eval_file.write_bytes(original_eval)
+
+    # 2. Detect bad SHA-256 hex digest in manifest
+    first_sha = hashlib.sha256(b"onnx-bytes").hexdigest()
+    flipped_sha = ("0" if first_sha[0] != "0" else "1") + first_sha[1:]
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(
+        manifest_body.replace(first_sha, flipped_sha, 1), encoding="utf-8"
+    )
+    with pytest.raises(ManifestVerificationError, match="Disk SHA-256 mismatch"):
+        verify_manifest(tmp_path, check_git_head=False, check_pinned=False)
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(manifest_body, encoding="utf-8")
+
+    # 3. Detect duplicate row in manifest
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(
+        manifest_body + rows[0] + "\n", encoding="utf-8"
+    )
+    with pytest.raises(ManifestVerificationError, match="Duplicate artifact row"):
+        verify_manifest(tmp_path, check_git_head=False, check_pinned=False)
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(manifest_body, encoding="utf-8")
+
+    # 4. Detect committed HEAD blob differing from manifest despite clean disk bytes
+    def drifted_head_loader(root: Path, rel_path: str) -> bytes | None:
+        if rel_path == "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx":
+            return b"stale-head-onnx"
+        return clean_head_loader(root, rel_path)
+
+    with pytest.raises(ManifestVerificationError, match="Committed HEAD bytes differ from manifest"):
+        verify_manifest(
+            tmp_path,
+            check_git_head=True,
+            check_pinned=False,
+            git_blob_loader=drifted_head_loader,
+            baseline_blob_loader=clean_head_loader,
+        )
+
+    # 5. Detect missing artifact on disk
+    eval_file.unlink()
+    with pytest.raises(ManifestVerificationError, match="Manifest artifact missing on disk"):
+        verify_manifest(tmp_path, check_git_head=False, check_pinned=False)
+
+
+def test_verification_manifest_survives_real_git_commit_transitions(tmp_path: Path) -> None:
+    """Isolated Git repo transitions: manifest stays valid from working tree through Commit 1..6."""
+    import subprocess
+
+    git_exe = shutil.which("git")
+    if git_exe is None:
+        pytest.skip("git executable unavailable")
+
+    def run_git(*args: str) -> str:
+        proc = subprocess.run(  # noqa: S603
+            [git_exe, "-c", "core.autocrlf=false", "-C", str(tmp_path), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    run_git("init")
+    run_git("config", "user.name", "SentinelFlow Test")
+    run_git("config", "user.email", "test@sentinelflow.local")
+
+    # Seed historical baseline commit equivalent to 846f7ae
+    frozen_artifacts: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx": b"frozen-onnx\n",
+        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b"{\"v\":1}\n",
+        "sentinelflow/backend/app/telecom/ml_metrics.json": b"{\"auc\":0.9959}\n",
+        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b"{\"n\":400}\n",
+        "sentinelflow/backend/app/telecom/oof_predictions.json": b"{\"n\":703}\n",
+        "sentinelflow/backend/app/telecom/dataset_inventory.json": b"{\"g\":56}\n",
+        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b"{\"ok\":true}\n",
+        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b"{\"rps\":666.01}\n",
+    }
+    baseline_prior: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"old\":1}\n",
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"old_eval\":1}\n",
+        "sentinelflow/frontend/public/llms.txt": b"# old llms\n",
+        "sentinelflow/frontend/public/llms-full.txt": b"# old llms full\n",
+    }
+    remediated_3b: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"sf018\":true}\n",
+        "docs/latency_boundary_audit_results.json": b"{\"boundary_a\":true}\n",
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"mode\":\"heuristic\"}\n",
+        "sentinelflow/frontend/public/llms.txt": b"# new llms\n",
+        "sentinelflow/frontend/public/llms-full.txt": b"# new llms full\n",
+    }
+
+    for rel_path, content in {**frozen_artifacts, **baseline_prior}.items():
+        p = tmp_path / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+
+    run_git("add", ".")
+    run_git("commit", "-m", "baseline snapshot")
+    base_sha1 = run_git("rev-parse", "HEAD")
+
+    # Apply working-tree remediation changes + retired root pointers + archive
+    for retired in ("AUDIT_REPORT.md", "AUDIT_MANIFEST.md"):
+        (tmp_path / retired).write_text("See VERIFICATION_MANIFEST.md\n", encoding="utf-8")
+    archive_dir = tmp_path / "docs" / "archive" / "2026-11-06-dfdaaf64"
+    archive_dir.mkdir(parents=True)
+    (archive_dir / "AUDIT_REPORT.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+    (archive_dir / "AUDIT_MANIFEST.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+
+    rows: list[str] = []
+    for rel_path, content in frozen_artifacts.items():
+        sha = hashlib.sha256(content).hexdigest()
+        rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | Committed at {base_sha1[:7]} |")
+    for rel_path, content in remediated_3b.items():
+        p = tmp_path / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        sha = hashlib.sha256(content).hexdigest()
+        if rel_path in baseline_prior:
+            old_sha = hashlib.sha256(baseline_prior[rel_path]).hexdigest()
+            prov = f"Modified vs {base_sha1[:7]} (baseline SHA {old_sha})"
+        else:
+            prov = f"Untracked at {base_sha1[:7]}"
+        rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | {prov} |")
+
+    manifest_text = (
+        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n"
+        + "\n".join(rows)
+        + "\n"
+    )
+    (tmp_path / "VERIFICATION_MANIFEST.md").write_text(manifest_text, encoding="utf-8")
+
+    # 1. Initial working-tree snapshot: verify_manifest passes and does not mutate git status
+    status_before = run_git("status", "--porcelain")
+    r1 = verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
+    status_after = run_git("status", "--porcelain")
+    assert status_before == status_after
+    assert r1.historical_baseline_sha1 == base_sha1
+    assert r1.historical_baseline_checked is True
+    assert r1.historical_working_tree_entries == 5
+    assert r1.current_committed_entries == 8
+    assert r1.current_modified_entries == 4
+    assert r1.current_untracked_entries == 1
+
+    # 2. Partial commit transition (Commit 1 commits llms.txt + llms-full.txt)
+    run_git("add", "sentinelflow/frontend/public/llms.txt", "sentinelflow/frontend/public/llms-full.txt")
+    run_git("commit", "-m", "commit 1: public ai contracts")
+    r2 = verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
+    assert r2.historical_baseline_checked is True
+    assert r2.historical_working_tree_entries == 5
+    assert r2.current_committed_entries == 10
+    assert r2.current_modified_entries == 2
+    assert r2.current_untracked_entries == 1
+
+    # 3. Final commit transition (Commit 2..6 commits all remaining Table 3B artifacts + manifest)
+    run_git("add", ".")
+    run_git("commit", "-m", "commit 6: remaining artifacts and manifest")
+    r3 = verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
+    assert r3.historical_baseline_checked is True
+    assert r3.historical_working_tree_entries == 5
+    assert r3.current_committed_entries == 13
+    assert r3.current_modified_entries == 0
+    assert r3.current_untracked_entries == 0
+    assert r3.current_working_tree_entries == 0
+    assert all(e.current_git_status == "committed_head_match" for e in r3.entries)
+
+    # 4. Negative checks remain strict after full commit
+    ledger_p = tmp_path / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
+    orig_ledger = ledger_p.read_bytes()
+    ledger_p.write_bytes(b"{\"tampered\":true}\n")
+    with pytest.raises(ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"):
+        verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
+    ledger_p.write_bytes(orig_ledger)
+
+    # Frozen artifact HEAD drift still fails
+    onnx_p = tmp_path / "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx"
+    onnx_p.write_bytes(b"tampered-frozen\n")
+    run_git("add", str(onnx_p.relative_to(tmp_path).as_posix()))
+    run_git("commit", "-m", "bad frozen edit")
+    with pytest.raises(ManifestVerificationError, match="Committed HEAD bytes differ|Disk"):
+        verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
+
+
+def test_verification_manifest_shallow_clone_behavior(tmp_path: Path) -> None:
+    """Shallow clones missing historical baseline fail under --require-git and warn cleanly otherwise."""
+    import subprocess
+
+    git_exe = shutil.which("git")
+    if git_exe is None:
+        pytest.skip("git executable unavailable")
+
+    origin_repo = tmp_path / "origin"
+    shallow_repo = tmp_path / "shallow"
+    origin_repo.mkdir()
+
+    def run_git(repo_dir: Path, *args: str) -> str:
+        proc = subprocess.run(  # noqa: S603
+            [git_exe, "-c", "core.autocrlf=false", "-C", str(repo_dir), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return proc.stdout.strip()
+
+    run_git(origin_repo, "init")
+    run_git(origin_repo, "config", "user.name", "SentinelFlow Test")
+    run_git(origin_repo, "config", "user.email", "test@sentinelflow.local")
+
+    frozen_artifacts: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx": b"frozen-onnx\n",
+        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b"{\"v\":1}\n",
+        "sentinelflow/backend/app/telecom/ml_metrics.json": b"{\"auc\":0.9959}\n",
+        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b"{\"n\":400}\n",
+        "sentinelflow/backend/app/telecom/oof_predictions.json": b"{\"n\":703}\n",
+        "sentinelflow/backend/app/telecom/dataset_inventory.json": b"{\"g\":56}\n",
+        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b"{\"ok\":true}\n",
+        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b"{\"rps\":666.01}\n",
+    }
+    baseline_prior: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"old\":1}\n",
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"old_eval\":1}\n",
+        "sentinelflow/frontend/public/llms.txt": b"# old llms\n",
+        "sentinelflow/frontend/public/llms-full.txt": b"# old llms full\n",
+    }
+    remediated_3b: dict[str, bytes] = {
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"sf018\":true}\n",
+        "docs/latency_boundary_audit_results.json": b"{\"boundary_a\":true}\n",
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"mode\":\"heuristic\"}\n",
+        "sentinelflow/frontend/public/llms.txt": b"# new llms\n",
+        "sentinelflow/frontend/public/llms-full.txt": b"# new llms full\n",
+    }
+
+    for rel_path, content in {**frozen_artifacts, **baseline_prior}.items():
+        p = origin_repo / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+    run_git(origin_repo, "add", ".")
+    run_git(origin_repo, "commit", "-m", "historical baseline")
+    base_sha1 = run_git(origin_repo, "rev-parse", "HEAD")
+
+    for retired in ("AUDIT_REPORT.md", "AUDIT_MANIFEST.md"):
+        (origin_repo / retired).write_text("See VERIFICATION_MANIFEST.md\n", encoding="utf-8")
+    archive_dir = origin_repo / "docs" / "archive" / "2026-11-06-dfdaaf64"
+    archive_dir.mkdir(parents=True)
+    (archive_dir / "AUDIT_REPORT.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+    (archive_dir / "AUDIT_MANIFEST.md").write_text("HISTORICAL SNAPSHOT\n", encoding="utf-8")
+
+    rows: list[str] = []
+    for rel_path, content in frozen_artifacts.items():
+        sha = hashlib.sha256(content).hexdigest()
+        rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | Committed at {base_sha1[:7]} |")
+    for rel_path, content in remediated_3b.items():
+        p = origin_repo / rel_path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+        sha = hashlib.sha256(content).hexdigest()
+        if rel_path in baseline_prior:
+            old_sha = hashlib.sha256(baseline_prior[rel_path]).hexdigest()
+            prov = f"Modified vs {base_sha1[:7]} (baseline SHA {old_sha})"
+        else:
+            prov = f"Untracked at {base_sha1[:7]}"
+        rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | {prov} |")
+
+    manifest_text = (
+        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n"
+        + "\n".join(rows)
+        + "\n"
+    )
+    (origin_repo / "VERIFICATION_MANIFEST.md").write_text(manifest_text, encoding="utf-8")
+    run_git(origin_repo, "add", ".")
+    run_git(origin_repo, "commit", "-m", "remediated tip")
+
+    # 1. Full-history repo resolves baseline and passes under strict --require-git
+    full_report = verify_manifest(origin_repo, check_git_head=True, require_git=True, check_pinned=False)
+    assert full_report.historical_baseline_checked is True
+    assert full_report.historical_baseline_unavailable_reason is None
+    assert full_report.current_committed_entries == 13
+
+    # 2. Shallow clone (--depth 1 --no-local) omits base_sha1 from local object store
+    subprocess.run(  # noqa: S603
+        [
+            git_exe,
+            "-c",
+            "core.autocrlf=false",
+            "clone",
+            "--depth",
+            "1",
+            "--no-local",
+            str(origin_repo),
+            str(shallow_repo),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cat_probe = subprocess.run(  # noqa: S603
+        [git_exe, "-C", str(shallow_repo), "cat-file", "-e", f"{base_sha1}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    assert cat_probe.returncode != 0, "Expected shallow clone to omit historical baseline commit"
+
+    # Normal mode skips historical comparison explicitly while enforcing disk + current HEAD parity
+    shallow_report = verify_manifest(
+        shallow_repo, check_git_head=True, require_git=False, check_pinned=False
+    )
+    assert shallow_report.verified_count == 13
+    assert shallow_report.current_committed_entries == 13
+    assert shallow_report.historical_baseline_checked is False
+    assert shallow_report.historical_baseline_unavailable_reason is not None
+    assert base_sha1 in shallow_report.historical_baseline_unavailable_reason
+    assert "shallow" in shallow_report.historical_baseline_unavailable_reason.lower()
+    assert all(entry.disk_match for entry in shallow_report.entries)
+    assert all(
+        entry.baseline_status == "baseline_commit_unavailable"
+        for entry in shallow_report.entries
+    )
+
+    # Strict mode (--require-git) must fail clearly when historical baseline is unavailable
+    with pytest.raises(
+        ManifestVerificationError,
+        match="Historical baseline Git verification required",
+    ):
+        verify_manifest(shallow_repo, check_git_head=True, require_git=True, check_pinned=False)
+
+    # Even in normal mode, shallow clones cannot bypass disk integrity checks
+    ledger_p = shallow_repo / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
+    ledger_p.write_bytes(b"{\"tampered\":true}\n")
+    with pytest.raises(ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"):
+        verify_manifest(shallow_repo, check_git_head=True, require_git=False, check_pinned=False)
