@@ -84,6 +84,11 @@ services:
       AUTH_AUDIENCE: sentinelflow-api
       AUTH_JWT_SECRET: change-me
       AUTH_ALLOW_DEV_TOKENS: "true"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-gemini}
+      MODEL_NAME: ${MODEL_NAME:-gemini-2.5-flash}
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       OTEL_SERVICE_NAME: sentinelflow-agent-engine
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://telemetry:4318}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
@@ -122,6 +127,11 @@ services:
       AUTH_AUDIENCE: sentinelflow-api
       AUTH_JWT_SECRET: change-me
       AUTH_ALLOW_DEV_TOKENS: "true"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-gemini}
+      MODEL_NAME: ${MODEL_NAME:-gemini-2.5-flash}
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
       OTEL_SERVICE_NAME: sentinelflow-worker
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://telemetry:4318}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}

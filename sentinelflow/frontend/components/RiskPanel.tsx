@@ -11,10 +11,10 @@ const formatFactorName = (name: string): string => {
     device_mismatch: "Device Mismatch",
     customer_history: "Customer History",
     prior_fraud_signals: "Prior Fraud Signals",
-    telecom_velocity: "Telecom SS7 Velocity",
+    telecom_velocity: "Telecom Velocity (Redis ZSET)",
+    fraud_pattern: "Fraud Pattern Analyzer",
+    device_fingerprint: "Device Fingerprint Analyzer",
     identity_crosscheck: "Identity Cross-Check",
-    fraud_scoring: "Fraud Risk Scoring",
-    device_intelligence: "Device Intelligence",
   };
 
   if (map[name]) {

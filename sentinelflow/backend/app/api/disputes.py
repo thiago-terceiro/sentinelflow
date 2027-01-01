@@ -40,6 +40,7 @@ from app.services.investigations import (
     stream_graph_events,
     to_run,
 )
+from app.services.trace_safety import redact_secrets, strip_secrets_from_value
 from app.services.tuning_export import export_tuning_dataset, serialize_samples_to_jsonl
 
 logger = logging.getLogger(__name__)
@@ -99,16 +100,19 @@ async def create_dispute(
     principal: PrincipalDep,
 ) -> DisputeDetail:
     principal.require_any(Role.REVIEWER, Role.ADMIN)
+    safe_title, _ = redact_secrets(request.title)
+    safe_narrative, _ = redact_secrets(request.narrative)
+    safe_attributes = strip_secrets_from_value(request.attributes)
     dispute = DisputeRecord(
         case_code=request.case_code or f"SF-{uuid4().hex[:8].upper()}",
-        title=request.title,
-        narrative=request.narrative,
+        title=safe_title,
+        narrative=safe_narrative,
         customer_id=request.customer_id,
         merchant_id=request.merchant_id,
         amount=request.amount,
         currency=request.currency,
         status=request.status,
-        attributes=request.attributes,
+        attributes=safe_attributes if isinstance(safe_attributes, dict) else {},
     )
     session.add(dispute)
     try:
@@ -175,6 +179,39 @@ async def _resolve_dispute(session: AsyncSession, dispute_id: str) -> DisputeRec
         )
     )
     return result.scalar_one_or_none()
+
+
+@router.get("/disputes/{dispute_id}", response_model=DisputeDetail)
+async def get_dispute_detail(
+    dispute_id: str,
+    session: DBSessionDep,
+    principal: PrincipalDep,
+) -> DisputeDetail:
+    principal.require_any(
+        Role.INVESTIGATOR,
+        Role.SENIOR_INVESTIGATOR,
+        Role.REVIEWER,
+        Role.AUDITOR,
+        Role.ADMIN,
+    )
+    dispute = await _resolve_dispute(session, dispute_id)
+    if dispute is None:
+        raise NotFoundError("DISPUTE_NOT_FOUND", "Dispute was not found.")
+    return DisputeDetail(
+        id=dispute.id,
+        case_code=dispute.case_code,
+        title=dispute.title,
+        amount=dispute.amount,
+        currency=dispute.currency,
+        status=cast(DisputeStatus, dispute.status),
+        created_at=dispute.created_at,
+        customer_id=dispute.customer_id,
+        merchant_id=dispute.merchant_id,
+        narrative=dispute.narrative,
+        tags=list(dispute.attributes.get("tags", []))
+        if isinstance(dispute.attributes, dict)
+        else [],
+    )
 
 
 @router.post("/disputes/{dispute_id}/investigations", response_model=InvestigationRun)

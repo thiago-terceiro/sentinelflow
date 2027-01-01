@@ -1,0 +1,10 @@
+title = "SentinelFlow Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic non-secret test fixtures in backend pytest suites"
+paths = [
+  '''^sentinelflow/backend/app/tests/test_.*\.py$''',
+]

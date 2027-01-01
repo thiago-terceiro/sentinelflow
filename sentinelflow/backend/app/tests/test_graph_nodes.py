@@ -353,3 +353,268 @@ async def test_investigate_records_heuristic_fallback_in_audit(
     assert payload["model_used"] == "heuristic"
     assert payload["used_heuristic"] is True
     assert payload["input_tokens"] == 0
+
+
+def test_route_after_recommendation_respects_070_threshold_and_compliance_review() -> None:
+    """SF-025.3: Routes score >= 0.70, escalate, or compliance requires_review=True to approval."""
+    from app.graph.routing import route_after_recommendation
+    from app.schemas.investigation import ComplianceFinding, InvestigationReport, RiskAssessment
+
+    base_state = _build_state()
+    base_state["investigation_report"] = InvestigationReport(
+        conclusion="Deny based on threshold.",
+        recommendation="deny",
+        confidence=0.82,
+        hypotheses=[],
+        risk_factors=[],
+        evidence_ids=[],
+        unresolved_questions=[],
+        compliance_findings=[],
+    )
+
+    # 1. Score 0.69 (< 0.70) with threshold_triggered=False and no compliance review -> finalize
+    base_state["risk_assessment"] = RiskAssessment(
+        score=0.69,
+        level="high",
+        factors=[],
+        threshold_triggered=False,
+        explanation="below threshold",
+    )
+    assert route_after_recommendation(base_state) == "finalize"
+
+    # 2. Score 0.70 (>= 0.70) with threshold_triggered=True -> approval
+    base_state["risk_assessment"] = RiskAssessment(
+        score=0.70,
+        level="high",
+        factors=[],
+        threshold_triggered=True,
+        explanation="threshold triggered",
+    )
+    assert route_after_recommendation(base_state) == "approval"
+
+    # 3. Low risk score (0.25) + approve recommendation, but compliance requires_review=True -> approval
+    base_state["risk_assessment"] = RiskAssessment(
+        score=0.25,
+        level="low",
+        factors=[],
+        threshold_triggered=False,
+        explanation="low risk",
+    )
+    base_state["investigation_report"] = InvestigationReport(
+        conclusion="Approve pending compliance.",
+        recommendation="approve",
+        confidence=0.80,
+        hypotheses=[],
+        risk_factors=[],
+        evidence_ids=[],
+        unresolved_questions=[],
+        compliance_findings=["CN-001-high-amount-review"],
+    )
+    base_state["compliance_findings"] = [
+        ComplianceFinding(
+            framework="card-network",
+            rule_id="CN-001-high-amount-review",
+            passed=False,
+            requires_review=True,
+            explanation="Amount >= 2500",
+            evidence_ids=[],
+            policy_version="2026.08.18",
+        )
+    ]
+    assert route_after_recommendation(base_state) == "approval"
+
+
+@pytest.mark.asyncio
+async def test_heuristic_fallback_never_spoofs_gpt_41_mini_metadata(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """SF-026.1: When OPENAI_API_KEY is unset in dev, agents return llm_meta=None and log used_heuristic=True."""
+    from app.config import Settings
+    from app.schemas.investigation import RiskAssessment
+
+    dev_settings = Settings(OPENAI_API_KEY=None, APP_ENV="development", MODEL_NAME="gpt-4.1-mini")
+    gateway = ModelGateway(dev_settings)
+    assert gateway.enabled is False
+
+    investigator = InvestigatorAgent(gateway=gateway)
+    synthesizer = SynthesizerAgent(gateway=gateway)
+    dispute = DisputeDetail(
+        id="disp_heur_1",
+        case_code="CASE-HEUR",
+        title="Heuristic Check",
+        amount=150.0,
+        currency="USD",
+        status="open",
+        created_at=datetime.now(UTC),
+        customer_id="cust_h1",
+        merchant_id="merch_h1",
+        narrative="Standard narrative",
+        tags=[],
+    )
+
+    _, inv_meta = await investigator.run_iteration(
+        dispute=dispute,
+        evidence=[],
+        analyzers=[],
+        failed_tools=[],
+        failed_analyzers=[],
+    )
+    assert inv_meta is None
+
+    _, synth_meta = await synthesizer.build_report(
+        hypotheses=[],
+        risk=RiskAssessment(
+            score=0.2,
+            level="low",
+            factors=[],
+            threshold_triggered=False,
+            explanation="low",
+        ),
+        compliance=[],
+        evidence_ids=[],
+        unresolved_questions=[],
+    )
+    assert synth_meta is None
+
+    audit_calls: list[_AuditCall] = []
+
+    async def fake_record_audit_event(
+        session: AsyncSession,
+        *,
+        actor: object,
+        event_name: str,
+        payload: dict[str, object],
+        dispute_id: str | None = None,
+        investigation_id: str | None = None,
+    ) -> SimpleNamespace:
+        _ = (session, actor, dispute_id, investigation_id)
+        audit_calls.append({"event_name": event_name, "payload": payload})
+        return SimpleNamespace(id=f"evt_{len(audit_calls)}")
+
+    monkeypatch.setattr("app.graph.nodes.record_audit_event", fake_record_audit_event)
+
+    nodes = InvestigationNodes(
+        session=cast(AsyncSession, object()),
+        investigator=investigator,
+        synthesizer=synthesizer,
+    )
+    state = _build_state()
+    state["dispute"] = dispute
+    state["evidence"] = [_build_evidence("transaction")]
+    state = await nodes.investigate(state)
+    state = await nodes.synthesize(state)
+
+    llm_rows = [
+        c["payload"]
+        for c in audit_calls
+        if c["event_name"] in ("investigation.llm_iteration", "investigation.synthesis")
+    ]
+    assert len(llm_rows) == 2
+    for row in llm_rows:
+        assert row["used_heuristic"] is True
+        assert row["execution_mode"] == "heuristic_fallback"
+        assert row["model_used"] == "heuristic"
+        assert row["input_tokens"] == 0
+        assert row["latency_ms"] == 0.0
+        assert row["fallback_reason"] == "provider_not_configured"
+
+
+@pytest.mark.asyncio
+async def test_configured_key_timeout_fallback_records_error_without_secret_leak(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """SF-026: Configured API key + provider timeout records redacted error metadata on fallback."""
+    from app.config import Settings
+    from app.services import model_gateway
+    from app.services.model_gateway import reset_gateway_runtime_status
+
+    secret_key = "sk-test-secret-1234567890abcd"
+
+    class _TimeoutStructured:
+        async def ainvoke(self, _messages: object) -> object:
+            raise TimeoutError(f"request timed out using key {secret_key}")
+
+    class _TimeoutChat:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def with_structured_output(self, _schema: object, **_kwargs: object) -> _TimeoutStructured:
+            return _TimeoutStructured()
+
+    monkeypatch.setattr(model_gateway, "ChatOpenAI", _TimeoutChat)
+    reset_gateway_runtime_status()
+
+    dev_settings = Settings(
+        OPENAI_API_KEY=secret_key,
+        APP_ENV="development",
+        MODEL_NAME="gpt-4.1-mini",
+        MODEL_MAX_RETRIES=0,
+    )
+    gateway = ModelGateway(dev_settings)
+    investigator = InvestigatorAgent(gateway=gateway)
+    synthesizer = SynthesizerAgent(gateway=gateway)
+
+    audit_calls: list[_AuditCall] = []
+
+    async def fake_record_audit_event(
+        session: AsyncSession,
+        *,
+        actor: object,
+        event_name: str,
+        payload: dict[str, object],
+        dispute_id: str | None = None,
+        investigation_id: str | None = None,
+    ) -> SimpleNamespace:
+        _ = (session, actor, dispute_id, investigation_id)
+        audit_calls.append({"event_name": event_name, "payload": payload})
+        return SimpleNamespace(id=f"evt_{len(audit_calls)}")
+
+    monkeypatch.setattr("app.graph.nodes.record_audit_event", fake_record_audit_event)
+
+    nodes = InvestigationNodes(
+        session=cast(AsyncSession, object()),
+        investigator=investigator,
+        synthesizer=synthesizer,
+    )
+    state = _build_state()
+    state["dispute"] = DisputeDetail(
+        id="disp_timeout_1",
+        case_code="CASE-TIMEOUT",
+        title="Timeout Fallback Check",
+        amount=150.0,
+        currency="USD",
+        status="open",
+        created_at=datetime.now(UTC),
+        customer_id="cust_t1",
+        merchant_id="merch_t1",
+        narrative="Standard narrative",
+        tags=[],
+    )
+    state["evidence"] = [_build_evidence("transaction")]
+
+    try:
+        state = await nodes.investigate(state)
+        state = await nodes.synthesize(state)
+    finally:
+        reset_gateway_runtime_status()
+
+    llm_rows = [
+        c["payload"]
+        for c in audit_calls
+        if c["event_name"] in ("investigation.llm_iteration", "investigation.synthesis")
+    ]
+    assert len(llm_rows) == 2
+    for row in llm_rows:
+        assert row["used_heuristic"] is True
+        assert row["execution_mode"] == "heuristic_fallback"
+        assert row["model_used"] == "heuristic"
+        assert row["input_tokens"] == 0
+        assert row["output_tokens"] == 0
+        assert row["latency_ms"] == 0.0
+        assert row["fallback_reason"] == "provider_timeout"
+        assert row["provider_attempted"] == "openai_compatible"
+        assert row["configured_model"] == "gpt-4.1-mini"
+        assert row["provider_attempts"] == 1
+        assert row["provider_error_type"] == "TimeoutError"
+        assert "[REDACTED_API_KEY]" in str(row["provider_error"])
+        assert secret_key not in str(row["provider_error"])

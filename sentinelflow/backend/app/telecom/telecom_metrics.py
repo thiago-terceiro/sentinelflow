@@ -18,6 +18,11 @@ TELECOM_REQUESTS_TOTAL = Counter(
     ["verdict"],
 )
 
+TELECOM_WARMUP_EVENTS_TOTAL = Counter(
+    "telecom_warmup_events_total",
+    "Total synthetic startup warmup evaluations (excluded from live request metrics)",
+)
+
 TELECOM_ML_SIGNAL_EVENTS_TOTAL = Counter(
     "telecom_ml_signal_events_total",
     "Total telecom classifications partitioned by ML signal state",
@@ -76,6 +81,7 @@ class InspectionEventRecord:
     carrier: str
     message_truncated: bool = False
     ml_signal_status: str = "valid"
+    is_warmup: bool = False
 
 
 class TelecomMetricsTracker:
@@ -94,6 +100,10 @@ class TelecomMetricsTracker:
             "degraded": 0,
         }
         self._total_requests: int = 0
+        self._warmup_count: int = 0
+        self._warmup_latencies: collections.deque[float] = collections.deque(maxlen=200)
+        self._warmup_verdicts: dict[str, int] = {"ALLOW": 0, "BLOCK": 0, "FLAG": 0}
+        self._warmup_completed_at: float | None = None
 
     def reset(self) -> None:
         """Clears rolling telemetry buffers and resets verdict counters."""
@@ -108,6 +118,10 @@ class TelecomMetricsTracker:
             "degraded": 0,
         }
         self._total_requests = 0
+        self._warmup_count = 0
+        self._warmup_latencies.clear()
+        self._warmup_verdicts = {"ALLOW": 0, "BLOCK": 0, "FLAG": 0}
+        self._warmup_completed_at = None
 
     def record_event(
         self,
@@ -123,6 +137,7 @@ class TelecomMetricsTracker:
         onnx_latency_ms: float = 0.0,
         message_truncated: bool = False,
         ml_signal_status: str = "valid",
+        is_warmup: bool = False,
     ) -> None:
         """Records a classification event into Prometheus and local rolling buffers."""
         if (
@@ -142,6 +157,14 @@ class TelecomMetricsTracker:
             raise ValueError("telemetry onnx_latency_ms must be a finite non-negative float")
 
         now = time.time()
+        if is_warmup:
+            self._warmup_count += 1
+            self._warmup_verdicts[verdict] = self._warmup_verdicts.get(verdict, 0) + 1
+            self._warmup_latencies.append(latency_ms)
+            self._warmup_completed_at = now
+            TELECOM_WARMUP_EVENTS_TOTAL.inc()
+            return
+
         self._total_requests += 1
         self._counts[verdict] = self._counts.get(verdict, 0) + 1
         normalized_ml_status = (
@@ -155,14 +178,14 @@ class TelecomMetricsTracker:
         self._latencies.append(latency_ms)
         self._timestamps.append(now)
 
-        # Update Prometheus metrics
+        # Update Prometheus metrics (live traffic only)
         TELECOM_REQUESTS_TOTAL.labels(verdict=verdict).inc()
         TELECOM_ML_SIGNAL_EVENTS_TOTAL.labels(status=normalized_ml_status).inc()
         TELECOM_LATENCY_SECONDS.observe(latency_ms / 1000.0)
         if onnx_latency_ms > 0:
             TELECOM_ONNX_INFERENCE_SECONDS.observe(onnx_latency_ms / 1000.0)
 
-        # Store for rolling dashboard feed
+        # Store for rolling dashboard feed (live traffic only)
         self._recent_events.appendleft(
             InspectionEventRecord(
                 id=event_id,
@@ -177,6 +200,7 @@ class TelecomMetricsTracker:
                 carrier=carrier,
                 message_truncated=message_truncated,
                 ml_signal_status=normalized_ml_status,
+                is_warmup=False,
             )
         )
 
@@ -190,11 +214,11 @@ class TelecomMetricsTracker:
         """Calculates real-time stats: throughput (EPS), p50/p95/p99 latency, fraud rates."""
         now = time.time()
 
-        # Calculate throughput (events in the last 5 seconds)
+        # Calculate throughput (live events in the last 5 seconds)
         recent_count = sum(1 for ts in self._timestamps if ts >= now - 5.0)
         throughput_eps = round(recent_count / 5.0, 1)
 
-        # Calculate latency percentiles
+        # Calculate live latency percentiles
         if self._latencies:
             latencies_array = np.array(self._latencies)
             p50 = round(float(np.percentile(latencies_array, 50)), 2)
@@ -205,6 +229,15 @@ class TelecomMetricsTracker:
         else:
             p50 = p90 = p95 = p99 = avg = 0.0
 
+        # Separate warmup latency diagnostics (never blended into live percentiles)
+        if self._warmup_latencies:
+            warmup_arr = np.array(self._warmup_latencies)
+            warmup_p50 = round(float(np.percentile(warmup_arr, 50)), 2)
+            warmup_p95 = round(float(np.percentile(warmup_arr, 95)), 2)
+            warmup_avg = round(float(np.mean(warmup_arr)), 2)
+        else:
+            warmup_p50 = warmup_p95 = warmup_avg = 0.0
+
         total = max(1, self._total_requests)
         blocked = self._counts.get("BLOCK", 0)
         flagged = self._counts.get("FLAG", 0)
@@ -214,6 +247,8 @@ class TelecomMetricsTracker:
 
         return {
             "total_requests": self._total_requests,
+            "warmup_event_count": self._warmup_count,
+            "live_event_count": self._total_requests,
             "throughput_eps": throughput_eps,
             "verdicts": {
                 "allow": allowed,
@@ -229,6 +264,21 @@ class TelecomMetricsTracker:
                 "p99_ms": p99,
                 "avg_ms": avg,
             },
+            "warmup": {
+                "completed": self._warmup_count > 0,
+                "event_count": self._warmup_count,
+                "verdicts": {
+                    "allow": self._warmup_verdicts.get("ALLOW", 0),
+                    "flag": self._warmup_verdicts.get("FLAG", 0),
+                    "block": self._warmup_verdicts.get("BLOCK", 0),
+                },
+                "latency": {
+                    "p50_ms": warmup_p50,
+                    "p95_ms": warmup_p95,
+                    "avg_ms": warmup_avg,
+                },
+                "completed_at": self._warmup_completed_at,
+            },
             "recent_feed": [
                 {
                     "id": ev.id,
@@ -243,6 +293,7 @@ class TelecomMetricsTracker:
                     "carrier": ev.carrier,
                     "message_truncated": ev.message_truncated,
                     "ml_signal_status": ev.ml_signal_status,
+                    "is_warmup": ev.is_warmup,
                 }
                 for ev in list(self._recent_events)[:30]
             ],

@@ -46,9 +46,19 @@ from app.services.guardrails import (
     validate_output_guardrails,
 )
 from app.services.investigations import investigation_broadcaster
-from app.services.model_gateway import LLMCallResult
+from app.services.model_gateway import (
+    LLMCallFailure,
+    LLMCallResult,
+    get_last_llm_failure,
+    reset_last_llm_failure,
+)
 from app.services.risk import calculate_risk
-from app.services.trace_safety import redact_text, sha256_text
+from app.services.trace_safety import (
+    sanitize_for_external_llm,
+    sanitize_for_telemetry,
+    sha256_text,
+)
+from app.telemetry import record_safe_exception
 from app.tools.analyzer_results import run_analyzer
 from app.tools.compliance import evaluate_compliance
 from app.tools.customer import fetch_customer_profile
@@ -144,12 +154,21 @@ def _actor_from_state(state: DisputeState) -> Principal:
 def _llm_trace_payload(
     *,
     llm_meta: LLMCallResult[Any] | None,
+    llm_failure: LLMCallFailure | None = None,
     base_payload: dict[str, Any],
     template_id: str,
     template_version: str,
     template_sha256: str,
 ) -> dict[str, Any]:
     if llm_meta is None:
+        attempted_provider = (
+            llm_failure.provider if llm_failure is not None and llm_failure.attempts > 0 else None
+        )
+        configured_model = (
+            llm_failure.configured_model
+            if llm_failure is not None and llm_failure.attempts > 0
+            else None
+        )
         return {
             **base_payload,
             "provider": "heuristic",
@@ -164,6 +183,15 @@ def _llm_trace_payload(
             "reasoning_tokens": 0,
             "latency_ms": 0.0,
             "used_heuristic": True,
+            "execution_mode": "heuristic_fallback",
+            "fallback_reason": (
+                llm_failure.reason if llm_failure is not None else "provider_not_configured"
+            ),
+            "provider_attempted": attempted_provider,
+            "configured_model": configured_model,
+            "provider_attempts": llm_failure.attempts if llm_failure is not None else 0,
+            "provider_error_type": llm_failure.error_type if llm_failure is not None else None,
+            "provider_error": llm_failure.error_message if llm_failure is not None else None,
             "redaction_applied": False,
         }
 
@@ -171,12 +199,20 @@ def _llm_trace_payload(
     output_text = llm_meta.output_text
     reasoning_text = llm_meta.reasoning_text
 
-    redacted_prompt, prompt_changed = redact_text(prompt_text)
-    redacted_output, output_changed = redact_text(output_text)
+    redacted_prompt, prompt_changed = sanitize_for_external_llm(prompt_text)
+    redacted_output, output_changed = sanitize_for_external_llm(output_text)
     redacted_reasoning = None
     reasoning_changed = False
     if isinstance(reasoning_text, str) and reasoning_text:
-        redacted_reasoning, reasoning_changed = redact_text(reasoning_text)
+        redacted_reasoning, reasoning_changed = sanitize_for_external_llm(reasoning_text)
+
+    safe_base_payload = dict(base_payload)
+    raw_thought = safe_base_payload.get("thought_process")
+    if isinstance(raw_thought, str) and raw_thought:
+        safe_thought, thought_changed = sanitize_for_external_llm(raw_thought)
+        safe_base_payload["thought_process"] = safe_thought
+    else:
+        thought_changed = False
 
     raw_artifact: dict[str, str] = {
         "prompt": prompt_text,
@@ -186,7 +222,7 @@ def _llm_trace_payload(
         raw_artifact["reasoning"] = reasoning_text
 
     payload: dict[str, Any] = {
-        **base_payload,
+        **safe_base_payload,
         "provider": llm_meta.provider,
         "model_used": llm_meta.model_used,
         "deployment_id": llm_meta.deployment_id,
@@ -199,6 +235,11 @@ def _llm_trace_payload(
         "reasoning_tokens": llm_meta.reasoning_tokens,
         "latency_ms": llm_meta.latency_ms,
         "used_heuristic": False,
+        "execution_mode": "live_llm",
+        "fallback_reason": None,
+        "provider_attempts": llm_meta.attempts,
+        "provider_error_type": None,
+        "provider_error": None,
         "prompt_sha256": sha256_text(prompt_text),
         "output_sha256": sha256_text(output_text),
         "reasoning_sha256": (
@@ -207,7 +248,9 @@ def _llm_trace_payload(
         "prompt_redacted": redacted_prompt,
         "output_redacted": redacted_output,
         "reasoning_redacted": redacted_reasoning,
-        "redaction_applied": prompt_changed or output_changed or reasoning_changed,
+        "redaction_applied": (
+            prompt_changed or output_changed or reasoning_changed or thought_changed
+        ),
     }
     if raw_artifact["prompt"] or raw_artifact["output"]:
         payload["raw_artifact"] = raw_artifact
@@ -288,11 +331,15 @@ class InvestigationNodes:
                 dispute_id=state["dispute_id"],
             )
 
-        sanitized_narrative, _ = redact_text(guard_result.sanitized_text)
+        sanitized_narrative, _ = sanitize_for_external_llm(guard_result.sanitized_text)
+        sanitized_title, _ = sanitize_for_external_llm(dispute.title)
+        sanitized_tags = [
+            sanitize_for_external_llm(str(tag))[0] for tag in dispute.attributes.get("tags", [])
+        ]
         state["dispute"] = DisputeDetail(
             id=dispute.id,
             case_code=dispute.case_code,
-            title=dispute.title,
+            title=sanitized_title,
             amount=dispute.amount,
             currency=dispute.currency,
             status=dispute_status,
@@ -300,7 +347,7 @@ class InvestigationNodes:
             customer_id=dispute.customer_id,
             merchant_id=dispute.merchant_id,
             narrative=sanitized_narrative,
-            tags=list(dispute.attributes.get("tags", [])),
+            tags=sanitized_tags,
         )
         state["status"] = "running"
         state["messages"].append(AIMessage(content="Investigation started."))
@@ -408,7 +455,9 @@ class InvestigationNodes:
 
             if "on_delta" in inspect.signature(self.investigator.run_iteration).parameters:
                 iteration_kwargs["on_delta"] = _emit_reasoning_delta
+            reset_last_llm_failure()
             iteration, llm_meta = await self.investigator.run_iteration(**iteration_kwargs)
+            llm_failure = None if llm_meta is not None else get_last_llm_failure()
             if getattr(iteration, "thought_process", ""):
                 await investigation_broadcaster.publish(
                     state["investigation_id"],
@@ -423,23 +472,36 @@ class InvestigationNodes:
                         },
                     ).model_dump(mode="json"),
                 )
+            fallback_reason = (
+                llm_failure.reason if llm_failure is not None else "provider_not_configured"
+            )
             if llm_meta is not None:
                 span.set_attribute("gen_ai.system", llm_meta.provider)
                 span.set_attribute("gen_ai.request.model", llm_meta.model_used)
                 span.set_attribute("gen_ai.usage.input_tokens", llm_meta.input_tokens)
                 span.set_attribute("gen_ai.usage.output_tokens", llm_meta.output_tokens)
+                span.set_attribute("sentinelflow.execution_mode", "live_llm")
+                span.set_attribute("sentinelflow.used_heuristic", False)
+            else:
+                span.set_attribute("sentinelflow.execution_mode", "heuristic_fallback")
+                span.set_attribute("sentinelflow.used_heuristic", True)
+                span.set_attribute("sentinelflow.fallback_reason", fallback_reason)
+            investigator_details: dict[str, Any] = {
+                "tool_requests": len(iteration.tool_requests),
+                "analyzer_requests": len(iteration.analyzer_requests),
+                "used_heuristic": llm_meta is None,
+                "execution_mode": "live_llm" if llm_meta is not None else "heuristic_fallback",
+                "thought_process": getattr(iteration, "thought_process", ""),
+                "reasoning_steps": getattr(iteration, "reasoning_steps", []),
+            }
+            if llm_meta is None:
+                investigator_details["fallback_reason"] = fallback_reason
             _append_agent_message(
                 state,
                 actor="investigator",
                 message="Returned hypothesis update to orchestrator.",
                 stage="investigate",
-                details={
-                    "tool_requests": len(iteration.tool_requests),
-                    "analyzer_requests": len(iteration.analyzer_requests),
-                    "used_heuristic": llm_meta is None,
-                    "thought_process": getattr(iteration, "thought_process", ""),
-                    "reasoning_steps": getattr(iteration, "reasoning_steps", []),
-                },
+                details=investigator_details,
             )
             valid_ev_ids = {item.id for item in state["evidence"]}
             sanitized_hyps, _, fabricated_ids = validate_output_guardrails(
@@ -475,6 +537,7 @@ class InvestigationNodes:
                 event_name="investigation.llm_iteration",
                 payload=_llm_trace_payload(
                     llm_meta=llm_meta,
+                    llm_failure=llm_failure,
                     base_payload={
                         "iteration": state["iteration_count"],
                         "hypothesis_count": len(iteration.hypotheses),
@@ -594,19 +657,19 @@ class InvestigationNodes:
                                 evidence = await tool(self.session, state["dispute_id"])
                         tool_span.set_attribute("evidence.id", evidence.id)
                     except Exception as exc:
-                        tool_span.record_exception(exc)
-                        tool_span.set_status(trace.StatusCode.ERROR, str(exc))
+                        record_safe_exception(tool_span, exc)
+                        safe_err, _ = sanitize_for_telemetry(str(exc))
                         self._record_failure(
                             state,
                             target="tools",
                             name=tool_name,
-                            error=str(exc),
+                            error=safe_err,
                             event_payload={
                                 "phase": "collect",
                                 "kind": "tool",
                                 "tool_name": tool_name,
                                 "tool_call_id": tool_call_id,
-                                "error": str(exc),
+                                "error": safe_err,
                             },
                         )
                         return None
@@ -662,15 +725,16 @@ class InvestigationNodes:
                     if isinstance(result, Evidence):
                         state["evidence"].append(result)
                     elif isinstance(result, Exception):
+                        safe_err, _ = sanitize_for_telemetry(str(result))
                         self._record_failure(
                             state,
                             target="tools",
                             name="unknown",
-                            error=str(result),
+                            error=safe_err,
                             event_payload={
                                 "phase": "collect",
                                 "kind": "tool",
-                                "error": str(result),
+                                "error": safe_err,
                             },
                         )
 
@@ -722,19 +786,19 @@ class InvestigationNodes:
                             summary = await run_analyzer(analyzer_name, existing)
                             analyzer_span.set_attribute("analyzer.confidence", summary.confidence)
                         except Exception as exc:
-                            analyzer_span.record_exception(exc)
-                            analyzer_span.set_status(trace.StatusCode.ERROR, str(exc))
+                            record_safe_exception(analyzer_span, exc)
+                            safe_err, _ = sanitize_for_telemetry(str(exc))
                             self._record_failure(
                                 state,
                                 target="analyzers",
                                 name=analyzer_name,
-                                error=str(exc),
+                                error=safe_err,
                                 event_payload={
                                     "phase": "collect",
                                     "kind": "analyzer",
                                     "analyzer_name": analyzer_name,
                                     "analyzer_id": analyzer_id,
-                                    "error": str(exc),
+                                    "error": safe_err,
                                 },
                             )
                             return None
@@ -789,15 +853,16 @@ class InvestigationNodes:
                     if isinstance(analyzer_res, AnalyzerSummary):
                         state["analyzer_summaries"].append(analyzer_res)
                     elif isinstance(analyzer_res, Exception):
+                        safe_err, _ = sanitize_for_telemetry(str(analyzer_res))
                         self._record_failure(
                             state,
                             target="analyzers",
                             name="unknown",
-                            error=str(analyzer_res),
+                            error=safe_err,
                             event_payload={
                                 "phase": "collect",
                                 "kind": "analyzer",
-                                "error": str(analyzer_res),
+                                "error": safe_err,
                             },
                         )
             state["pending_tools"] = []
@@ -866,6 +931,7 @@ class InvestigationNodes:
                     },
                 ).model_dump(mode="json"),
             )
+            reset_last_llm_failure()
             report, llm_meta = await self.synthesizer.build_report(
                 hypotheses=state["hypotheses"],
                 risk=risk_assessment,
@@ -888,6 +954,7 @@ class InvestigationNodes:
                     else {}
                 ),
             )
+            llm_failure = None if llm_meta is not None else get_last_llm_failure()
             valid_ev_ids = {item.id for item in state["evidence"]}
             sanitized_hyps, sanitized_report, fabricated_ids = validate_output_guardrails(
                 state["hypotheses"], report, valid_ev_ids
@@ -956,20 +1023,33 @@ class InvestigationNodes:
                     report = report.model_copy(update={"confidence": adjusted_conf})
 
             state["investigation_report"] = report
+            synth_fallback_reason = (
+                llm_failure.reason if llm_failure is not None else "provider_not_configured"
+            )
             if llm_meta is not None:
                 span.set_attribute("gen_ai.system", llm_meta.provider)
                 span.set_attribute("gen_ai.request.model", llm_meta.model_used)
                 span.set_attribute("gen_ai.usage.input_tokens", llm_meta.input_tokens)
                 span.set_attribute("gen_ai.usage.output_tokens", llm_meta.output_tokens)
+                span.set_attribute("sentinelflow.execution_mode", "live_llm")
+                span.set_attribute("sentinelflow.used_heuristic", False)
+            else:
+                span.set_attribute("sentinelflow.execution_mode", "heuristic_fallback")
+                span.set_attribute("sentinelflow.used_heuristic", True)
+                span.set_attribute("sentinelflow.fallback_reason", synth_fallback_reason)
+            synth_details: dict[str, Any] = {
+                "recommendation": report.recommendation,
+                "used_heuristic": llm_meta is None,
+                "execution_mode": "live_llm" if llm_meta is not None else "heuristic_fallback",
+            }
+            if llm_meta is None:
+                synth_details["fallback_reason"] = synth_fallback_reason
             _append_agent_message(
                 state,
                 actor="synthesizer",
                 message="Returned recommendation draft to orchestrator.",
                 stage="synthesize",
-                details={
-                    "recommendation": report.recommendation,
-                    "used_heuristic": llm_meta is None,
-                },
+                details=synth_details,
             )
             await record_audit_event(
                 self.session,
@@ -977,6 +1057,7 @@ class InvestigationNodes:
                 event_name="investigation.synthesis",
                 payload=_llm_trace_payload(
                     llm_meta=llm_meta,
+                    llm_failure=llm_failure,
                     base_payload={
                         "recommendation": report.recommendation,
                         "confidence": report.confidence,
@@ -1070,7 +1151,7 @@ class InvestigationNodes:
                 state["investigation_report"] = report.model_copy(update={"recommendation": "deny"})
             elif decision_val == "request_revision":
                 state["revision_count"] = state.get("revision_count", 0) + 1
-                guidance, _ = redact_text(
+                guidance, _ = sanitize_for_external_llm(
                     decision.get("guidance")
                     or decision.get("comment")
                     or "Reviewer requested revision."

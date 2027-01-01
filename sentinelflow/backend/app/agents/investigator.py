@@ -3,13 +3,17 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Iterable
 from typing import cast
-from uuid import uuid4
 
 from app.graph.prompts import investigator_iteration, investigator_system
 from app.schemas.disputes import DisputeDetail
 from app.schemas.investigation import AnalyzerSummary, Evidence, InvestigationHypothesis
-from app.services.model_gateway import LLMCallResult, ModelGateway
-from app.services.trace_safety import redact_text, sha256_text
+from app.services.model_gateway import LLMCallResult, ModelGateway, reset_last_llm_failure
+from app.services.trace_safety import (
+    sanitize_for_external_llm,
+    sanitize_structured_payload,
+    sha256_text,
+    wrap_untrusted_xml,
+)
 from pydantic import BaseModel, Field
 
 TOOL_REQUESTS = (
@@ -85,7 +89,21 @@ class InvestigatorAgent:
         reviewer_guidance: str | None = None,
         on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[InvestigatorIteration, LLMCallResult[InvestigatorIteration] | None]:
-        sanitized_dispute_json, _ = redact_text(dispute.model_dump_json(indent=2))
+        dispute_payload = {
+            "id": dispute.id,
+            "case_code": dispute.case_code,
+            "title": dispute.title,
+            "amount": dispute.amount,
+            "currency": dispute.currency,
+            "status": dispute.status,
+            "created_at": dispute.created_at.isoformat(),
+            "customer_id": "[REDACTED_CUSTOMER_ID]",
+            "merchant_id": dispute.merchant_id,
+            "narrative": dispute.narrative,
+            "tags": dispute.tags,
+        }
+        safe_dispute, _ = sanitize_structured_payload(dispute_payload, context="external_llm")
+        sanitized_dispute_json = json.dumps(safe_dispute, indent=2, default=str)
         serialized_evidence = [
             {
                 "id": item.id,
@@ -97,7 +115,8 @@ class InvestigatorAgent:
             }
             for item in evidence
         ]
-        sanitized_evidence_json, _ = redact_text(json.dumps(serialized_evidence, default=str))
+        safe_evidence, _ = sanitize_structured_payload(serialized_evidence, context="external_llm")
+        sanitized_evidence_json = json.dumps(safe_evidence, default=str)
         serialized_analyzers = [
             {
                 "analyzer": item.analyzer,
@@ -109,30 +128,41 @@ class InvestigatorAgent:
             }
             for item in analyzers
         ]
-        sanitized_analyzers_json, _ = redact_text(json.dumps(serialized_analyzers, default=str))
+        safe_analyzers, _ = sanitize_structured_payload(
+            serialized_analyzers, context="external_llm"
+        )
+        sanitized_analyzers_json = json.dumps(safe_analyzers, default=str)
+        safe_failed_tools, _ = sanitize_structured_payload(failed_tools, context="external_llm")
+        safe_failed_analyzers, _ = sanitize_structured_payload(
+            failed_analyzers, context="external_llm"
+        )
         evidence_block = (
             "Collected Evidence (cite exact 'id' strings in supporting_evidence_ids "
-            f"and contradicting_evidence_ids):\n<untrusted_evidence_payload>\n"
-            f"{sanitized_evidence_json}\n</untrusted_evidence_payload>"
+            "and contradicting_evidence_ids):\n"
+            f"{wrap_untrusted_xml('untrusted_evidence_payload', sanitized_evidence_json)}"
         )
         analyzer_block = (
-            "Analyzer Summaries:\n<untrusted_analyzer_payload>\n"
-            f"{sanitized_analyzers_json}\n</untrusted_analyzer_payload>"
+            "Analyzer Summaries:\n"
+            f"{wrap_untrusted_xml('untrusted_analyzer_payload', sanitized_analyzers_json)}"
         )
         prompt_parts = [
-            f"<untrusted_dispute_context>\n{sanitized_dispute_json}\n</untrusted_dispute_context>",
+            wrap_untrusted_xml("untrusted_dispute_context", sanitized_dispute_json),
             f"Evidence count: {len(evidence)}",
             evidence_block,
             f"Analyzer count: {len(analyzers)}",
             analyzer_block,
-            f"Failed tools:\n{self._failure_note(failed_tools)}",
-            f"Failed analyzers:\n{self._failure_note(failed_analyzers)}",
+            f"Failed tools:\n{self._failure_note(safe_failed_tools)}",
+            f"Failed analyzers:\n{self._failure_note(safe_failed_analyzers)}",
         ]
         sanitized_guidance: str | None = None
         if reviewer_guidance:
-            sanitized_guidance, _ = redact_text(reviewer_guidance)
-            prompt_parts.append(f"Reviewer Steering Guidance:\n{sanitized_guidance}")
+            sanitized_guidance, _ = sanitize_for_external_llm(reviewer_guidance)
+            prompt_parts.append(
+                "Reviewer Steering Guidance:\n"
+                f"{wrap_untrusted_xml('untrusted_reviewer_guidance', sanitized_guidance)}"
+            )
         prompt = "\n".join(prompt_parts)
+        reset_last_llm_failure()
         llm_result: (
             LLMCallResult[InvestigatorIteration] | None
         ) = await self.gateway.generate_structured(
@@ -150,35 +180,15 @@ class InvestigatorAgent:
             dispute=dispute,
             evidence=evidence,
             analyzers=analyzers,
-            failed_tools=failed_tools,
-            failed_analyzers=failed_analyzers,
+            failed_tools=safe_failed_tools,
+            failed_analyzers=safe_failed_analyzers,
             reviewer_guidance=sanitized_guidance,
         )
-        settings = getattr(self.gateway, "settings", None)
-        if settings is not None and getattr(settings, "APP_ENV", "development") != "production":
-            if on_delta is not None:
-                await on_delta(
-                    f"Evaluating {len(evidence)} evidence signals against "
-                    f"hypotheses using {settings.MODEL_NAME}..."
-                )
-            simulated_meta = LLMCallResult[InvestigatorIteration](
-                value=heuristic_val,
-                provider=settings.MODEL_PROVIDER,
-                model_used=settings.MODEL_NAME,
-                deployment_id=settings.MODEL_DEPLOYMENT_ID,
-                response_id=f"sim_resp_{uuid4().hex[:8]}",
-                prompt_template_id=PROMPT_TEMPLATE_ID,
-                prompt_template_version=PROMPT_TEMPLATE_VERSION,
-                prompt_template_sha256=PROMPT_TEMPLATE_SHA256,
-                input_tokens=len(prompt) // 4 + 64,
-                output_tokens=len(heuristic_val.thought_process) // 4 + 180,
-                reasoning_tokens=len(heuristic_val.thought_process) // 4,
-                latency_ms=145.0,
-                prompt_text=prompt,
-                output_text=heuristic_val.model_dump_json(indent=2),
-                reasoning_text=heuristic_val.thought_process,
+        if on_delta is not None:
+            await on_delta(
+                f"Evaluating {len(evidence)} evidence signals using "
+                "deterministic heuristic engine..."
             )
-            return heuristic_val, simulated_meta
         return heuristic_val, None
 
     def _heuristic_iteration(

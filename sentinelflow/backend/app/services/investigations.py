@@ -26,6 +26,8 @@ from app.schemas.investigation import (
     RiskAssessment,
 )
 from app.security import Principal
+from app.services.trace_safety import sanitize_for_external_llm
+from app.telemetry import record_safe_exception
 from arq import create_pool
 from arq.connections import RedisSettings
 from langgraph.types import Command
@@ -735,8 +737,7 @@ async def _run_new_investigation(
                 graph_input = None if snapshot_values else initial_state(record, principal)
                 await _run_graph(session, record, graph_input)
         except Exception as exc:
-            span.record_exception(exc)
-            span.set_status(trace.StatusCode.ERROR, str(exc))
+            record_safe_exception(span, exc)
             await _mark_failed_with_reason(investigation_id, "Investigation execution failed.")
             raise
 
@@ -816,8 +817,6 @@ async def _run_resume_investigation(
     investigation_id: str,
     decision: dict[str, Any],
 ) -> None:
-    from app.services.trace_safety import redact_text
-
     tracer = trace.get_tracer("sentinelflow.investigations")
     with tracer.start_as_current_span(
         "investigation.resume_workflow",
@@ -855,7 +854,7 @@ async def _run_resume_investigation(
                     hydrated_state = _rehydrate_state_from_record(record, principal)
                     action = str(decision.get("decision", "approve"))
                     if action == "request_revision":
-                        guidance, _ = redact_text(
+                        guidance, _ = sanitize_for_external_llm(
                             str(
                                 decision.get("guidance")
                                 or decision.get("comment")
@@ -891,8 +890,7 @@ async def _run_resume_investigation(
                     resume_command: Command[tuple[()]] = Command(resume=decision)
                     await _run_graph(session, record, resume_command)
         except Exception as exc:
-            span.record_exception(exc)
-            span.set_status(trace.StatusCode.ERROR, str(exc))
+            record_safe_exception(span, exc)
             await _mark_failed_with_reason(investigation_id, "Investigation resume failed.")
             raise
 
@@ -953,12 +951,19 @@ async def schedule_resume(
     investigation_id: str,
     decision: dict[str, Any],
 ) -> bool:
+    sanitized_decision = dict(decision)
+    raw_comment = sanitized_decision.get("comment")
+    if isinstance(raw_comment, str):
+        sanitized_decision["comment"] = sanitize_for_external_llm(raw_comment)[0]
+    raw_guidance = sanitized_decision.get("guidance")
+    if isinstance(raw_guidance, str):
+        sanitized_decision["guidance"] = sanitize_for_external_llm(raw_guidance)[0]
     return await _enqueue_job(
         RESUME_JOB,
         job_id=_active_job_id(investigation_id),
         payload={
             "investigation_id": investigation_id,
-            "decision": decision,
+            "decision": sanitized_decision,
         },
     )
 

@@ -1,5 +1,5 @@
 # SentinelFlow & SentinelPulse
-> SentinelFlow is an enterprise autonomous AI dispute investigation copilot built on LangGraph that orchestrates multi-agent evidence collection, deterministic risk evaluation, and human-in-the-loop steering. SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.
+> SentinelFlow is an enterprise autonomous AI dispute investigation copilot built on LangGraph that orchestrates multi-agent evidence collection, deterministic risk evaluation, and human-in-the-loop steering. SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms p50/mean (~0.063ms p50, ~0.15ms p95) warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.
 
 ## System Capability Comparison Matrix
 
@@ -8,28 +8,29 @@
 | **Primary Architecture** | Static If-Else & Decision Trees | LangGraph Multi-Agent State Graph | In-Graph TF-IDF + Calibrated Linear ONNX CPU Pipeline |
 | **Latency SLA** | 50ms – 500ms (Database bound) | Asynchronous Multi-Step (Background Workers) | **<15ms Target** (Boundary A internal <15ms verified; end-to-end HTTP <15ms target **NOT ESTABLISHED**) |
 | **Decision Grounding** | Static Thresholds & Heuristics | Parallel Async Evidence Retrieval (`asyncio.gather`) | Multi-Window Velocity Aggregation (10s, 60s, 1h) |
-| **Human Oversight** | Offline Ticketing Queue | Native LangGraph `interrupt()` at Risk >= 0.70 | Real-Time Inline `FLAG` Verdict & Feedback Loop |
+| **Human Oversight** | Offline Ticketing Queue | Native LangGraph `interrupt()` at Risk >= 0.70, `escalate`, or compliance `requires_review` | Real-Time Inline `FLAG` Verdict & Feedback Loop |
 | **Iterative Steering** | No Live Loop (Ticket Reassigned) | Re-investigation with Human Reviewer Guidance | Dynamic Velocity Threshold & Calibration Tuning |
 | **Audit Ledger** | Mutable Application Database Logs | **Append-Only SHA-256 Hash Chain** Ledger | Append-Only Structured Telemetry Feed |
 | **External Agent Access** | Internal REST APIs | **Remote MCP over SSE** (`/api/v1/mcp/sse`) | High-Throughput REST Ingress (`POST /v1/classify`) |
 | **Explainability UI** | Static Notes & Form Submissions | Time-Travel Scrubber, Diff View, GenUI Cards | Live Telemetry Stream, KS/PSI Drift Gauges |
 
-## Core Architecture
-- [System Architecture](/docs/architecture.md): Complete system map covering LangGraph multi-agent flow, PostgreSQL audit ledger, Redis velocity counters, and Next.js console.
-- [Architectural Review & Evolution](/docs/architecture-review.md): Self-explanatory chronicle of engineering reviews, security hardening, and reliability milestones.
-- [System Design for Scale](/SYSTEM_DESIGN.md): Detailed 1,000 to 100,000+ RPS distributed architecture for telecom anti-abuse messaging.
+## Core Documentation & Live Protocol Specs
+- [Full Technical Knowledge Base](/llms-full.txt): Complete architectural specification, LangGraph lifecycle, MCP schemas, and REST quick reference.
+- [OpenAPI JSON Schema](/openapi.json): Live FastAPI OpenAPI contract for all backend REST endpoints.
+- [Interactive API Docs](/docs): Swagger UI generated directly from FastAPI route definitions.
+- Repository Markdown Docs (Git): `docs/architecture.md`, `docs/architecture-review.md`, `SYSTEM_DESIGN.md`, and `VERIFICATION_MANIFEST.md`.
 
 ## AI Agent & Protocol Endpoints
 - [Remote MCP SSE Endpoint](/api/v1/mcp/sse): Server-Sent Events stream for Remote Model Context Protocol (MCP) tool execution.
-- [MCP Discovery Manifest](/.well-known/mcp.json): Public discovery schema exposing list_disputes, get_investigation, submit_review, and classify_telecom.
-- [Live SSE Reasoning Stream](/api/v1/investigations/{id}/stream): Real-time token-by-token reasoning deltas and tool execution timeline events.
+- [MCP Discovery Manifest](/.well-known/mcp.json): Public discovery schema exposing `list_disputes`, `get_investigation`, `submit_review`, and `classify_telecom`.
+- [Live SSE Reasoning Stream](/api/v1/investigations/{investigation_id}/stream): Real-time token-by-token reasoning deltas and tool execution timeline events.
 - [GEO Discovery Metadata](/api/v1/geo/metadata): Machine-readable entity anchors, definition leads, and citation matrices for AI search engines.
 
 ## API Endpoints
-- [Dispute Operations](/api/v1/disputes): List, inspect, and trigger autonomous multi-agent investigations.
-- [Human-in-the-Loop Reviews](/api/v1/approvals): Interactive review endpoints (approve, reject, request_revision with steering guidance).
-- [SentinelPulse Real-Time Classification](/v1/classify): Synchronous SMS fraud classification powered by ONNX Runtime CPU (Boundary A internal <15ms verified; architectural <15ms HTTP target).
-- [Batch Telecom Inspection](/v1/events/batch): Vectorized multi-event traffic analysis.
+- [Dispute Operations](/api/v1/disputes): List disputes, create disputes, and trigger autonomous multi-agent investigations (`POST /api/v1/disputes/{dispute_id}/investigations`).
+- [Human-in-the-Loop Resume](/api/v1/investigations/{investigation_id}/resume): Interactive review endpoint (`approve`, `deny`, `request_revision` with steering guidance).
+- [SentinelPulse Real-Time Classification](/v1/classify): Synchronous SMS fraud classification (`POST /v1/classify` and `POST /api/v1/telecom/classify`) powered by ONNX Runtime CPU.
+- [Batch Telecom Inspection](/v1/events/batch): Vectorized multi-event traffic analysis (`POST /v1/events/batch` and `POST /api/v1/telecom/events/batch`).
 
 ## Governance & Compliance
 - [Cryptographic Audit Ledger](/api/v1/audit/records): SHA-256 hash-chained append-only decision audit trail.

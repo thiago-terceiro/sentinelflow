@@ -13,7 +13,8 @@ import { LangGraphProgress } from "@/components/LangGraphProgress";
 import { RiskPanel } from "@/components/RiskPanel";
 import { TimeTravelScrubber } from "@/components/TimeTravelScrubber";
 import { useSentinelAgent } from "@/hooks/useSentinelAgent";
-import type { ApprovalDecision } from "@/lib/types";
+import { getDisputeDetail } from "@/lib/api";
+import type { ApprovalDecision, DisputeDetail } from "@/lib/types";
 
 type Props = {
   disputeId: string;
@@ -40,8 +41,29 @@ export const InvestigationConsole = ({ disputeId }: Props) => {
   const [pinnedEvidenceId, setPinnedEvidenceId] = useState<string | null>(null);
   const [showDiff, setShowDiff] = useState<boolean>(false);
   const [showGenUI, setShowGenUI] = useState<boolean>(false);
+  const [disputeDetail, setDisputeDetail] = useState<DisputeDetail | null>(null);
   const initialStepHydratedRef = useRef<boolean>(false);
   const initialStepTargetRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const loadDisputeDetail = async () => {
+      try {
+        const detail = await getDisputeDetail(disputeId);
+        if (active) {
+          setDisputeDetail(detail);
+        }
+      } catch {
+        if (active) {
+          setDisputeDetail(null);
+        }
+      }
+    };
+    void loadDisputeDetail();
+    return () => {
+      active = false;
+    };
+  }, [disputeId]);
 
   const highlightedEvidenceId = pinnedEvidenceId;
 
@@ -309,7 +331,9 @@ export const InvestigationConsole = ({ disputeId }: Props) => {
                 overflowWrap: "anywhere",
               }}
             >
-              Dispute {disputeId}
+              {disputeDetail
+                ? `${disputeDetail.case_code} — ${disputeDetail.title}`
+                : `Dispute ${disputeId}`}
             </h1>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -356,6 +380,87 @@ export const InvestigationConsole = ({ disputeId }: Props) => {
             </button>
           </div>
         </div>
+
+        {disputeDetail ? (
+          <section className="shell-card" style={{ padding: 20, display: "grid", gap: 10 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  color: "var(--muted)",
+                }}
+              >
+                Dispute Intake &amp; Context
+              </span>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                <span style={{ color: "var(--muted)" }}>
+                  Status:{" "}
+                  <strong style={{ color: "var(--foreground)" }}>{disputeDetail.status}</strong>
+                </span>
+                <span style={{ color: "var(--muted)" }}>
+                  Amount:{" "}
+                  <strong style={{ color: "var(--foreground)" }}>
+                    {disputeDetail.currency} {disputeDetail.amount.toFixed(2)}
+                  </strong>
+                </span>
+                <span style={{ color: "var(--muted)" }}>
+                  Customer:{" "}
+                  <strong style={{ color: "var(--foreground)" }}>
+                    {disputeDetail.customer_id}
+                  </strong>
+                </span>
+                <span style={{ color: "var(--muted)" }}>
+                  Merchant:{" "}
+                  <strong style={{ color: "var(--foreground)" }}>
+                    {disputeDetail.merchant_id}
+                  </strong>
+                </span>
+              </div>
+            </div>
+            {(disputeDetail.tags ?? []).length > 0 ? (
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {(disputeDetail.tags ?? []).map((tag) => (
+                  <span
+                    key={tag}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      border: "1px solid var(--panel-border)",
+                      color: "var(--muted)",
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <p
+              style={{
+                margin: 0,
+                fontSize: 13,
+                lineHeight: 1.6,
+                color: "var(--foreground)",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {disputeDetail.narrative}
+            </p>
+          </section>
+        ) : null}
 
         {/* Time-Travel State Scrubber Bar */}
         <TimeTravelScrubber
@@ -439,7 +544,7 @@ export const InvestigationConsole = ({ disputeId }: Props) => {
                 </p>
               </div>
               <span style={{ fontSize: 12, fontFamily: "monospace", color: "var(--accent)" }}>
-                React 19 RSC · streamUI Spec
+                Client-Side Structured Artifact Stream
               </span>
             </div>
 

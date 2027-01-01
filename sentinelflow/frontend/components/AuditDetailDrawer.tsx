@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useRef } from "react";
+import { extractAuditLlmTelemetry, formatAuditActor, isAuditRecordRedacted } from "@/lib/audit";
 import type { AuditRecord } from "@/lib/types";
 
 type Props = {
@@ -65,7 +66,21 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
   }
 
   const { payload } = record;
-  const hasLlmTelemetry = Boolean(payload.prompt_text || payload.output_text);
+  const actorDisplay = formatAuditActor(record);
+  const isProtected = isAuditRecordRedacted(record);
+  const llmTelemetry = extractAuditLlmTelemetry(record);
+
+  let latencyDisplay = "N/A";
+  if (llmTelemetry.executionMode === "heuristic_fallback") {
+    latencyDisplay = "N/A (Heuristic)";
+  } else if (llmTelemetry.latencyMs !== null) {
+    latencyDisplay = `${llmTelemetry.latencyMs.toFixed(1)} ms`;
+  }
+
+  const tokensDisplay =
+    llmTelemetry.executionMode === "heuristic_fallback"
+      ? "N/A (Heuristic)"
+      : `In: ${llmTelemetry.inputTokens} / Out: ${llmTelemetry.outputTokens}`;
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget) {
@@ -150,13 +165,33 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
           style={{
             padding: 14,
             borderRadius: 8,
-            background: "rgba(255,255,255,0.03)",
+            background: "var(--card-subtle-bg, rgba(15,23,42,0.03))",
             border: "1px solid var(--panel-border)",
             fontSize: 12,
           }}
         >
           <p style={{ margin: "0 0 4px 0" }}>
-            <strong style={{ color: "var(--muted)" }}>Actor: </strong> {record.actor}
+            <strong style={{ color: "var(--muted)" }}>Actor: </strong> {actorDisplay}
+          </p>
+          <p style={{ margin: "0 0 4px 0" }}>
+            <strong style={{ color: "var(--muted)" }}>PII Scrubbed: </strong>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                padding: "1px 6px",
+                borderRadius: 4,
+                background: isProtected
+                  ? "var(--badge-allow-bg, #dcfce7)"
+                  : "var(--card-subtle-bg, rgba(0,0,0,0.04))",
+                color: isProtected ? "var(--badge-allow-color, #14532d)" : "var(--muted)",
+                border: isProtected
+                  ? "1px solid var(--badge-allow-border, #15803d)"
+                  : "1px solid var(--panel-border)",
+              }}
+            >
+              {isProtected ? "✓ Protected" : "Safe"}
+            </span>
           </p>
           <p style={{ margin: "0 0 4px 0" }}>
             <strong style={{ color: "var(--muted)" }}>Timestamp: </strong> {record.created_at}
@@ -174,7 +209,7 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
               style={{
                 marginTop: 10,
                 paddingTop: 10,
-                borderTop: "1px solid rgba(255,255,255,0.08)",
+                borderTop: "1px solid var(--panel-border)",
               }}
             >
               <p style={{ margin: "0 0 4px 0", wordBreak: "break-all" }}>
@@ -197,7 +232,7 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
                   <code
                     style={{
                       color: "var(--muted)",
-                      background: "rgba(255,255,255,0.06)",
+                      background: "var(--card-subtle-bg, rgba(15,23,42,0.05))",
                       padding: "2px 6px",
                       borderRadius: 4,
                     }}
@@ -211,10 +246,10 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
         </div>
 
         {/* LLM Telemetry (If present) */}
-        {hasLlmTelemetry ? (
+        {llmTelemetry.hasTelemetry ? (
           <div style={{ display: "grid", gap: 16 }}>
             <h3 style={{ margin: 0, fontSize: 15, color: "var(--accent)" }}>
-              AI Model Telemetry & Reasoning
+              AI Model Telemetry &amp; Reasoning
             </h3>
 
             <div
@@ -229,44 +264,67 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
                 style={{
                   padding: 10,
                   borderRadius: 8,
-                  background: "rgba(255,255,255,0.03)",
+                  background: "var(--card-subtle-bg, rgba(15,23,42,0.04))",
+                  border: "1px solid var(--panel-border)",
                 }}
               >
                 <span style={{ color: "var(--muted)", display: "block" }}>Model Used</span>
-                <strong>{String(payload.model_used ?? "Local Heuristic")}</strong>
+                <strong>{llmTelemetry.modelLabel}</strong>
               </div>
               <div
                 style={{
                   padding: 10,
                   borderRadius: 8,
-                  background: "rgba(255,255,255,0.03)",
+                  background: "var(--card-subtle-bg, rgba(15,23,42,0.04))",
+                  border: "1px solid var(--panel-border)",
                 }}
               >
                 <span style={{ color: "var(--muted)", display: "block" }}>Latency</span>
-                <strong>
-                  {typeof payload.latency_ms === "number"
-                    ? `${payload.latency_ms.toFixed(1)} ms`
-                    : "N/A"}
-                </strong>
+                <strong>{latencyDisplay}</strong>
               </div>
               <div
                 style={{
                   padding: 10,
                   borderRadius: 8,
-                  background: "rgba(255,255,255,0.03)",
+                  background: "var(--card-subtle-bg, rgba(15,23,42,0.04))",
+                  border: "1px solid var(--panel-border)",
                 }}
               >
                 <span style={{ color: "var(--muted)", display: "block" }}>Tokens</span>
-                <strong>
-                  In: {String(payload.input_tokens ?? 0)} / Out:{" "}
-                  {String(payload.output_tokens ?? 0)}
-                </strong>
+                <strong>{tokensDisplay}</strong>
               </div>
             </div>
 
-            {payload.thought_process ? (
+            {llmTelemetry.fallbackReason || llmTelemetry.providerError ? (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  background: "var(--badge-flag-bg, #fef3c7)",
+                  border: "1px solid var(--badge-flag-border, #b45309)",
+                  color: "var(--badge-flag-color, #78350f)",
+                  fontSize: 12,
+                  lineHeight: 1.5,
+                }}
+              >
+                {llmTelemetry.fallbackReason ? (
+                  <div>
+                    <strong>Fallback Reason: </strong>
+                    <code>{llmTelemetry.fallbackReason}</code>
+                  </div>
+                ) : null}
+                {llmTelemetry.providerError ? (
+                  <div style={{ marginTop: llmTelemetry.fallbackReason ? 4 : 0 }}>
+                    <strong>Provider Attempt Error: </strong>
+                    <span>{llmTelemetry.providerError}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {llmTelemetry.reasoningText ? (
               <div>
-                <label
+                <span
                   style={{
                     fontSize: 12,
                     fontWeight: 600,
@@ -275,25 +333,28 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
                     marginBottom: 4,
                   }}
                 >
-                  Internal Chain of Thought (Sanitized)
-                </label>
+                  Reasoning (Sanitized)
+                </span>
                 <div
                   style={{
                     padding: 14,
                     borderRadius: 8,
-                    background: "rgba(99,102,241,0.08)",
-                    border: "1px solid rgba(99,102,241,0.25)",
+                    background: "var(--accent-soft, rgba(30,58,138,0.12))",
+                    border: "1px solid var(--panel-border)",
+                    color: "var(--foreground)",
                     fontSize: 13,
                     lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
                   }}
                 >
-                  {String(payload.thought_process)}
+                  {llmTelemetry.reasoningText}
                 </div>
               </div>
             ) : null}
 
             <div>
-              <label
+              <span
                 style={{
                   fontSize: 12,
                   fontWeight: 600,
@@ -303,23 +364,27 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
                 }}
               >
                 Sanitized Prompt Input
-              </label>
+              </span>
               <pre
                 style={{
                   padding: 12,
                   borderRadius: 8,
-                  background: "rgba(0,0,0,0.3)",
+                  background: "var(--card-subtle-bg, rgba(15,23,42,0.05))",
+                  border: "1px solid var(--panel-border)",
+                  color: "var(--foreground)",
                   fontSize: 12,
                   overflowX: "auto",
                   maxHeight: 180,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
                 }}
               >
-                {String(payload.prompt_text ?? "None")}
+                {llmTelemetry.promptText ?? "Not captured in record payload"}
               </pre>
             </div>
 
             <div>
-              <label
+              <span
                 style={{
                   fontSize: 12,
                   fontWeight: 600,
@@ -329,18 +394,22 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
                 }}
               >
                 Model Output
-              </label>
+              </span>
               <pre
                 style={{
                   padding: 12,
                   borderRadius: 8,
-                  background: "rgba(0,0,0,0.3)",
+                  background: "var(--card-subtle-bg, rgba(15,23,42,0.05))",
+                  border: "1px solid var(--panel-border)",
+                  color: "var(--foreground)",
                   fontSize: 12,
                   overflowX: "auto",
                   maxHeight: 180,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
                 }}
               >
-                {String(payload.output_text ?? "None")}
+                {llmTelemetry.outputText ?? "Not captured in record payload"}
               </pre>
             </div>
           </div>
@@ -353,9 +422,13 @@ export const AuditDetailDrawer = ({ record, onClose }: Props) => {
               style={{
                 padding: 14,
                 borderRadius: 8,
-                background: "rgba(0,0,0,0.3)",
+                background: "var(--card-subtle-bg, rgba(15,23,42,0.05))",
+                border: "1px solid var(--panel-border)",
+                color: "var(--foreground)",
                 fontSize: 12,
                 overflowX: "auto",
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
               }}
             >
               {JSON.stringify(payload, null, 2)}

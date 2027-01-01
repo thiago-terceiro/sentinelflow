@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.config import get_settings
 from app.schemas.investigation import (
     AnalyzerSummary,
     Evidence,
@@ -115,10 +116,11 @@ def calculate_risk(evidence: list[Evidence], analyzers: list[AnalyzerSummary]) -
         raw_score = 0.0
     score = round(max(0.0, min(raw_score, 1.0)), 4)
     level = _level(score)
+    review_threshold = get_settings().DEFAULT_REVIEW_THRESHOLD
     return RiskAssessment(
         score=score,
         level=level,
         factors=factors,
-        threshold_triggered=score >= 0.8,
+        threshold_triggered=score >= review_threshold,
         explanation=f"Deterministic risk engine produced a {level} risk score.",
     )

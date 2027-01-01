@@ -10,17 +10,16 @@ This skill provides step-by-step procedures for measuring, profiling, and optimi
 
 ## Latency Budgets & Target SLAs
 
-The synchronous SentinelPulse telecom gateway targets an architectural $< 15\text{ ms}$ p95 end-to-end latency budget on short SMS payloads *(note: `app/api/telecom.py` `latency_ms` measures only Boundary A internal `_process_single_message()` execution; at `2,000` characters locally, `AI-18` `evaluate_heuristics()` and Boundary A pass `<15ms` across both `cb64ff2` and `e12734d` runs, whereas the **end-to-end HTTP `<15ms` target (Boundary B) is NOT ESTABLISHED**—passing local loopback `conc=1` in `e12734d` [`6.228–7.633 ms`] after failing in `cb64ff2` [`17.259–17.793 ms`], while shared-loop `conc=4, 8` exceed `15 ms`; live Redis network RTT and independent-process multi-worker concurrency remain **UNVERIFIED**)*:
+The synchronous SentinelPulse telecom gateway targets an architectural $< 15\text{ ms}$ p95 end-to-end latency budget *(note: `app/api/telecom.py` `latency_ms` measures only Boundary A internal `_process_single_message()` execution; `AI-18` `evaluate_heuristics()` and Boundary A pass `<15ms` locally with real Docker `redis:7-alpine`, and `SF-020` `W=4` Uvicorn + `redis:7-alpine` meets `<15ms` HTTP on mixed loads through `C=8` [`4.962–11.235 ms`, `666.01 RPS` sustained], whereas worker cold starts [`25.3–50.2 ms`], 100% 2k-char `C=8` load [`17.44 ms p95`], and `C=16` oversubscription [`34.265 ms p95`] exceed `15 ms` — so a universal **end-to-end HTTP `<15ms` target (Boundary B) is NOT ESTABLISHED**, and distributed production cluster SLOs remain unvalidated)*:
 
 ```
 Architectural Target Ingress SLA (Short-SMS Design Budget): < 15.0 ms
 ├── Nginx Proxy Handshake:        < 0.5 ms   (target)
-├── Pre-filter Regex Rules:       < 0.05 ms  (short-SMS; <15ms AI-18 guard at 2k chars)
-├── Redis Sliding-Window (ZSETs): < 2.0 ms   (target; live Redis RTT UNVERIFIED locally)
-├── ONNX CPU Model Inference:     < 0.1 ms   (short-SMS; ~1-5ms on 2k chars)
+├── Pre-filter Regex Rules:       ~0.09 ms   (short-SMS p95; ~1.6ms pooled 2k chars, <15ms ReDoS guard)
+├── Redis Sliding-Window (ZSETs): ~0.5-3.6ms (measured local Docker redis:7-alpine; prod cluster unvalidated)
+├── ONNX CPU Model Inference:     0.067ms p50 / 0.176ms p95 (isolated session.run(); ~1.03ms wrapper @ 2k)
 ├── Verdict & Drift Update:       < 0.2 ms
-└── Network Buffer / Response:    < 1.0 ms   (target; 2k-char HTTP middleware/audit > 9ms)
-Total Short-SMS Design Core:      < 3.85 ms
+└── Network Buffer / Response:    < 1.0 ms   (target; 2k-char JsonFormatter + Pydantic/ASGI overhead)
 ```
 
 ---
@@ -30,12 +29,13 @@ Total Short-SMS Design Core:      < 3.85 ms
 ### Step 1: Benchmark ONNX Runtime CPU Execution
 The model inference runs on CPU using ONNX Runtime with AVX-512 vectorization:
 1. File: `sentinelflow/backend/app/telecom/onnx_engine.py`.
-2. Inspect session options:
+2. Inspect session options (strict single-thread pinning prevents worker contention under multi-process Uvicorn):
    ```python
    session_options = ort.SessionOptions()
    session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
    session_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-   session_options.intra_op_num_threads = 4
+   session_options.intra_op_num_threads = 1
+   session_options.inter_op_num_threads = 1
    ```
 3. Run a micro-benchmark directly:
    ```bash
@@ -60,10 +60,10 @@ The model inference runs on CPU using ONNX Runtime with AVX-512 vectorization:
 ### Step 2: Optimize Redis Sliding-Window Velocity Pipeline
 The velocity store tracks message frequency across 10s, 60s, and 1h sliding windows:
 1. File: `sentinelflow/backend/app/telecom/velocity_store.py`.
-2. Ensure queries use a single pipelined block (`pipe = redis.pipeline()`):
+2. Ensure queries use a single non-transactional pipelined block (`transaction=False`, per `velocity_store.py`):
    ```python
-   # Atomic pipelining avoids 3 distinct network round trips
-   async with self._client.pipeline(transaction=True) as pipe:
+   # Non-transactional pipelining avoids CROSSSLOT constraints and batches in 1 RTT
+   async with self._client.pipeline(transaction=False) as pipe:
        for key, cutoff in [(key_10s, now - 10), (key_60s, now - 60), (key_1h, now - 3600)]:
            pipe.zremrangebyscore(key, "-inf", cutoff)
            pipe.zadd(key, {event_id: now})

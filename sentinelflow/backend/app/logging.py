@@ -8,7 +8,7 @@ from typing import Any
 
 from opentelemetry import trace
 
-from app.services.trace_safety import redact_text, redact_value
+from app.services.trace_safety import sanitize_for_telemetry, sanitize_structured_payload
 
 STANDARD_RECORD_FIELDS = {
     "name",
@@ -38,7 +38,7 @@ STANDARD_RECORD_FIELDS = {
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         raw_message = record.getMessage()
-        safe_message, _ = redact_text(raw_message)
+        safe_message, _ = sanitize_for_telemetry(raw_message)
         payload: dict[str, Any] = {
             "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,
@@ -50,14 +50,20 @@ class JsonFormatter(logging.Formatter):
         if context.is_valid:
             payload["trace_id"] = format(context.trace_id, "032x")
             payload["span_id"] = format(context.span_id, "016x")
-        for key, value in record.__dict__.items():
-            if key in STANDARD_RECORD_FIELDS or key.startswith("_"):
-                continue
-            safe_val, _ = redact_value(value)
-            payload[key] = safe_val
+        extra_fields = {
+            key: value
+            for key, value in record.__dict__.items()
+            if key not in STANDARD_RECORD_FIELDS and not key.startswith("_")
+        }
+        if extra_fields:
+            safe_extra, _ = sanitize_structured_payload(extra_fields, context="telemetry")
+            if isinstance(safe_extra, dict):
+                payload.update(safe_extra)
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-        return json.dumps(payload)
+            raw_exc = self.formatException(record.exc_info)
+            safe_exc, _ = sanitize_for_telemetry(raw_exc)
+            payload["exception"] = safe_exc
+        return json.dumps(payload, default=str)
 
 
 def configure_logging() -> None:

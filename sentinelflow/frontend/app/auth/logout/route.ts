@@ -5,12 +5,14 @@ import {
   ID_TOKEN_COOKIE_NAME,
   TEST_USER_COOKIE_NAME,
   cookieSecureFlag,
+  resolveRequestOrigin,
 } from "../../../lib/testAuth.ts";
 
 export const dynamic = "force-dynamic";
 
 const clearSessionCookies = (request: NextRequest, response: NextResponse): void => {
-  const secure = cookieSecureFlag(request.nextUrl.protocol);
+  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const secure = cookieSecureFlag(new URL(origin).protocol);
   const clearOptions = {
     httpOnly: true,
     sameSite: "lax" as const,
@@ -26,7 +28,8 @@ const clearSessionCookies = (request: NextRequest, response: NextResponse): void
 };
 
 export const GET = async (request: NextRequest): Promise<NextResponse> => {
-  const destination = new URL("/", request.nextUrl.origin);
+  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const destination = new URL("/", origin);
   const response = NextResponse.redirect(destination);
   clearSessionCookies(request, response);
   return response;

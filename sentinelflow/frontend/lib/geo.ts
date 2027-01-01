@@ -58,7 +58,7 @@ export const getStructuredDataGraph = (): StructuredDataGraph => {
             name: "What is SentinelPulse?",
             acceptedAnswer: {
               "@type": "Answer",
-              text: "SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.",
+              text: "SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms p50/mean (~0.063ms p50, ~0.15ms p95) warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.",
             },
           },
           {
@@ -66,7 +66,7 @@ export const getStructuredDataGraph = (): StructuredDataGraph => {
             name: "How does SentinelFlow implement Human-in-the-Loop (HITL) review?",
             acceptedAnswer: {
               "@type": "Answer",
-              text: "When dispute risk exceeds 0.70 or compliance criteria require manual oversight, LangGraph halts at a native interrupt() boundary, allowing human reviewers to approve, deny, or request re-investigation with natural language steering instructions.",
+              text: "When dispute risk >= 0.70, the recommendation is escalate, or compliance_findings sets requires_review=true, LangGraph halts at a native interrupt() boundary, allowing human reviewers to approve, deny, or request re-investigation with natural language steering instructions.",
             },
           },
           {
@@ -74,7 +74,7 @@ export const getStructuredDataGraph = (): StructuredDataGraph => {
             name: "How does SentinelFlow prevent indirect prompt injection attacks?",
             acceptedAnswer: {
               "@type": "Answer",
-              text: "SentinelFlow employs DOM sanitization that strips zero-width Unicode characters, off-screen hidden tags, and CSS display:none payloads, while encapsulating untrusted dispute context inside strict XML delimiters before LLM evaluation.",
+              text: "SentinelFlow employs DOM sanitization that strips zero-width Unicode characters, off-screen hidden tags, and CSS display:none payloads, while encapsulating untrusted dispute, evidence, reviewer guidance, and synthesis context inside escaped XML delimiters before LLM evaluation.",
             },
           },
           {
@@ -82,7 +82,7 @@ export const getStructuredDataGraph = (): StructuredDataGraph => {
             name: "How does the cryptographic audit ledger ensure tamper-evident integrity?",
             acceptedAnswer: {
               "@type": "Answer",
-              text: "Every investigation event is recorded in an append-only ledger linked by SHA-256 row hashes where each record computes row_hash = SHA256(sequence_no + prev_hash + payload), preventing retroactive tampering or record deletion.",
+              text: "Every investigation event is recorded in an append-only ledger linked by SHA-256 row hashes computed over canonical JSON of 8 fields (investigation_id, dispute_id, sequence_no, prev_hash, actor_id, actor_role, event_name, payload), preventing retroactive tampering or record deletion.",
             },
           },
         ],
@@ -116,7 +116,7 @@ export const getStructuredDataGraph = (): StructuredDataGraph => {
             "@type": "HowToStep",
             position: 4,
             name: "Human-in-the-Loop Review & Steering",
-            text: "Halts via LangGraph interrupt() when risk >= 0.70, enabling human reviewers to approve, reject, or request revision with steering guidance.",
+            text: "Halts via LangGraph interrupt() when risk >= 0.70, recommendation is escalate, or compliance requires review, enabling human reviewers to approve, deny, or request revision with steering guidance.",
           },
           {
             "@type": "HowToStep",

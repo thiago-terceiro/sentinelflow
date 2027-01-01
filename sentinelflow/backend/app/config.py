@@ -6,6 +6,10 @@ from typing import Literal, cast
 from pydantic import Field, HttpUrl, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+GEMINI_OPENAI_COMPAT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_MODEL_NAME = "gemini-2.5-flash"
+DEFAULT_OPENAI_MODEL_NAME = "gpt-4.1-mini"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -39,9 +43,10 @@ class Settings(BaseSettings):
     LANGGRAPH_CHECKPOINT_URL: str = "postgresql://postgres:postgres@localhost:5432/sentinelflow"
     QUEUE_REDIS_URL: str = "redis://localhost:6379/0"
 
+    GEMINI_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
-    MODEL_PROVIDER: Literal["openai_compatible"] = "openai_compatible"
-    MODEL_NAME: str = "gpt-4.1-mini"
+    MODEL_PROVIDER: Literal["gemini", "openai_compatible"] = "gemini"
+    MODEL_NAME: str = DEFAULT_GEMINI_MODEL_NAME
     MODEL_DEPLOYMENT_ID: str = "sentinelflow-default"
     MODEL_BASE_URL: str | None = None
     MODEL_TIMEOUT_SECONDS: int = 30
@@ -78,14 +83,33 @@ class Settings(BaseSettings):
     INVESTIGATION_MAX_TOKENS: int = 24000
     INVESTIGATION_MAX_SECONDS: int = 45
 
-    DEFAULT_REVIEW_THRESHOLD: float = 0.8
+    DEFAULT_REVIEW_THRESHOLD: float = 0.70
+
+    @property
+    def resolved_llm_api_key(self) -> str:
+        raw_key = self.GEMINI_API_KEY if self.MODEL_PROVIDER == "gemini" else self.OPENAI_API_KEY
+        return raw_key.strip() if isinstance(raw_key, str) else ""
 
     @model_validator(mode="after")
     def validate_runtime_requirements(self) -> Settings:
+        if self.MODEL_BASE_URL is not None and not self.MODEL_BASE_URL.strip():
+            self.MODEL_BASE_URL = None
+        if self.MODEL_PROVIDER not in {"gemini", "openai_compatible"}:
+            raise ValueError(
+                "Unsupported MODEL_PROVIDER. Expected 'gemini' or 'openai_compatible'."
+            )
+        has_gemini_key = bool(isinstance(self.GEMINI_API_KEY, str) and self.GEMINI_API_KEY.strip())
+        has_openai_key = bool(isinstance(self.OPENAI_API_KEY, str) and self.OPENAI_API_KEY.strip())
+        if "MODEL_PROVIDER" not in self.model_fields_set and has_openai_key and not has_gemini_key:
+            self.MODEL_PROVIDER = "openai_compatible"
+            if "MODEL_NAME" not in self.model_fields_set:
+                self.MODEL_NAME = DEFAULT_OPENAI_MODEL_NAME
+        if self.MODEL_PROVIDER == "gemini" and self.MODEL_BASE_URL is None:
+            self.MODEL_BASE_URL = GEMINI_OPENAI_COMPAT_BASE_URL
         if self.APP_ENV == "production":
             missing: list[str] = []
-            if not self.OPENAI_API_KEY:
-                missing.append("OPENAI_API_KEY")
+            if not self.resolved_llm_api_key:
+                missing.append("GEMINI_API_KEY or OPENAI_API_KEY")
             has_shared_secret = bool(self.AUTH_JWT_SECRET)
             has_oidc_config = bool(
                 self.AUTH_OIDC_ISSUER or self.AUTH_OIDC_DISCOVERY_URL or self.AUTH_JWKS_URL
@@ -128,8 +152,6 @@ class Settings(BaseSettings):
                     "TELECOM_HMAC_KEY_ID must be 1..16 ASCII alphanumeric, "
                     "hyphen, or underscore characters."
                 )
-        if self.MODEL_PROVIDER != "openai_compatible":
-            raise ValueError("Unsupported MODEL_PROVIDER. Expected 'openai_compatible'.")
         if self.MODEL_MAX_RETRIES < 0:
             raise ValueError("MODEL_MAX_RETRIES must be >= 0.")
         if self.MODEL_TIMEOUT_SECONDS <= 0:

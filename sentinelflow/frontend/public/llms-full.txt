@@ -1,5 +1,5 @@
 # SentinelFlow & SentinelPulse — Full Technical Knowledge Base
-> SentinelFlow is an enterprise autonomous AI dispute investigation copilot built on LangGraph that orchestrates multi-agent evidence collection, deterministic risk evaluation, and human-in-the-loop steering. SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.
+> SentinelFlow is an enterprise autonomous AI dispute investigation copilot built on LangGraph that orchestrates multi-agent evidence collection, deterministic risk evaluation, and human-in-the-loop steering. SentinelPulse is a high-throughput telecom trust-and-safety gateway targeting synchronous inline ingress (<15ms p95 end-to-end HTTP target, <0.1ms p50/mean (~0.063ms p50, ~0.15ms p95) warm short-SMS ONNX C++ execution; AI-18 heuristics guard and internal _process_single_message() pass <15ms up to 2,000 chars locally while the end-to-end HTTP <15ms target is NOT ESTABLISHED) using a compiled in-graph TF-IDF + sigmoid-calibrated linear classifier ONNX Runtime CPU model and Redis sliding-window velocity aggregators.
 
 ---
 
@@ -9,9 +9,9 @@ SentinelFlow coordinates an autonomous multi-agent dispute investigation lifecyc
 
 ### Core Architecture Pillars:
 - **LangGraph Multi-Agent Engine**: Intake -> Investigate -> Collect (Parallel async tool execution via asyncio.gather) -> Synthesize -> Approval (Human-in-the-Loop interrupt) -> Finalize.
-- **Cryptographic Audit Ledger**: Every investigation step is recorded in an append-only ledger linked by SHA-256 row hashes (sequence_no, prev_hash, row_hash), providing verifiable non-repudiation.
+- **Cryptographic Audit Ledger**: Every investigation step is recorded in an append-only ledger linked by SHA-256 row hashes computed over canonical JSON of 8 fields (`investigation_id`, `dispute_id`, `sequence_no`, `prev_hash`, `actor_id`, `actor_role`, `event_name`, `payload`), providing verifiable non-repudiation.
 - **SentinelPulse Real-Time Gateway**: Synchronous SMS inspection targeting sub-15ms latency (AI-18 heuristics guard and internal processing <15ms verified at 2,000 chars locally; end-to-end HTTP <15ms target NOT ESTABLISHED) using ONNX Runtime CPU (TF-IDF + calibrated classifier) and Redis sliding-window velocity aggregation (10s, 60s, 1h).
-- **Explainable AI Workbench**: Next.js 16 console with client-side Time-Travel State Scrubbing (<0.03ms per step), semantic iteration diffs (?diff=1), and sticky cross-panel evidence citation pinning (?evidence=EVD-xxx).
+- **Explainable AI Workbench**: Next.js 16 console with client-side Time-Travel State Scrubbing (<0.20ms/step CI budget; 100 derivations <20ms in `investigation-state.test.js`), semantic iteration diffs (`?diff=1`), and sticky cross-panel evidence citation pinning (`?evidence=ev_tx_10001`).
 
 ---
 
@@ -22,7 +22,7 @@ SentinelFlow coordinates an autonomous multi-agent dispute investigation lifecyc
 | **Primary Architecture** | Static If-Else & Hardcoded Rules | LangGraph Multi-Agent State Machine | In-Graph TF-IDF + Calibrated Linear ONNX CPU Pipeline |
 | **Latency SLA** | 50ms – 500ms (Database bound) | Asynchronous Multi-Step (Background Workers) | **<15ms Target** (Boundary A internal <15ms verified; end-to-end HTTP <15ms target **NOT ESTABLISHED**) |
 | **Decision Grounding** | Static Thresholds & Heuristics | Parallel Async Evidence Retrieval (`asyncio.gather`) | Multi-Window Velocity Aggregation (10s, 60s, 1h) |
-| **Human-in-the-Loop** | Offline Ticketing Queue | Native LangGraph `interrupt()` at Risk >= 0.70 | Real-Time Inline `FLAG` Verdict & Feedback Loop |
+| **Human-in-the-Loop** | Offline Ticketing Queue | Native LangGraph `interrupt()` at Risk >= 0.70, `escalate`, or compliance `requires_review` | Real-Time Inline `FLAG` Verdict & Feedback Loop |
 | **Iterative Steering** | No Live Loop (Ticket Reassigned) | Re-investigation with Human Reviewer Guidance | Dynamic Velocity Threshold & Calibration Tuning |
 | **Audit Ledger** | Mutable Application Database Logs | **Append-Only SHA-256 Hash Chain** Ledger | Append-Only Structured Telemetry Feed |
 | **External Agent Access** | Internal REST APIs | **Remote MCP over SSE** (`/api/v1/mcp/sse`) | High-Throughput REST Ingress (`POST /v1/classify`) |
@@ -51,10 +51,10 @@ SentinelFlow exposes public tools for autonomous AI agents over standard MCP (20
 - **Messages**: POST `/api/v1/mcp/messages`
 
 ### Available Tools:
-1. `list_disputes(status?: str, limit?: int)`: Query and filter disputes with risk levels and customer details.
-2. `get_investigation(dispute_id: str)`: Retrieve full multi-agent investigation timeline, hypotheses, and evidence.
-3. `submit_review(dispute_id: str, investigation_id: str, decision: str, guidance?: str)`: Submit human reviewer decision (approve, reject, or request_revision with steering instructions).
-4. `classify_telecom(sender_phone: str, message_body: str, client_ip?: str)`: Run real-time ONNX fraud classification (Boundary A internal <15ms verified; architectural <15ms HTTP target).
+1. `list_disputes(status?: str, limit?: int)`: Query disputes with optional status filter, returning `id`, `case_code`, `title`, `amount`, `currency`, `status`, `customer_id`, `merchant_id`, and `created_at`.
+2. `get_investigation(dispute_id: str)`: Retrieve full multi-agent investigation timeline, hypotheses, evidence, and risk assessment.
+3. `submit_review(dispute_id: str, investigation_id: str, decision: "approve" | "deny" | "request_revision", comment?: str, guidance?: str)`: Submit human reviewer decision when awaiting approval and record `investigation.approval_recorded` in the audit ledger.
+4. `classify_telecom(sender: str, recipient?: str, message: str, ip?: str, carrier?: str)`: Run real-time ONNX fraud classification (Boundary A internal <15ms verified; architectural <15ms HTTP target).
 
 ---
 
@@ -73,12 +73,12 @@ SentinelFlow exposes public tools for autonomous AI agents over standard MCP (20
        ▼
 [synthesize] ──> Evaluates deterministic compliance & normalized risk
        │
-       ├─ (Risk < 0.70) ──> [finalize] ──> [Resolved]
+       ├─ (Risk < 0.70 AND rec != "escalate" AND no compliance requires_review) ──> [finalize] ──> [Resolved]
        │
-       ▼ (Risk >= 0.70)
+       ▼ (Risk >= 0.70 OR rec == "escalate" OR compliance requires_review)
 [approval] ──> LangGraph native interrupt() halts for human review
        │
-       ├─ Human: Approve / Reject ──> [finalize]
+       ├─ Human: Approve / Deny ──> [finalize]
        │
        ▼ Human: Request Revision (guidance)
 [investigate] ──> Resumes autonomous loop with steering context (Max 3 cycles)
@@ -107,19 +107,22 @@ SentinelFlow implements stacked Schema.org structured data uniting entity anchor
 - `GET /api/v1/geo/metadata`: Generative Engine Optimization entity graph and citation metadata.
 
 ### Disputes & Investigations
-- `GET /api/v1/disputes`: List disputes (Supports Accept: text/markdown content negotiation).
-- `GET /api/v1/disputes/{id}`: Detailed dispute view with transaction history.
-- `POST /api/v1/disputes/{id}/investigations`: Enqueue multi-agent investigation (arq + Redis).
-- `GET /api/v1/disputes/{id}/investigations/latest`: Hydrate latest investigation run snapshot.
-- `GET /api/v1/investigations/{id}/stream`: Real-time Server-Sent Events stream.
+- `GET /api/v1/disputes`: List disputes (`?status=...`).
+- `POST /api/v1/disputes`: Create a new dispute record.
+- `POST /api/v1/disputes/{dispute_id}/investigations`: Enqueue multi-agent investigation (`arq` + Redis).
+- `GET /api/v1/disputes/{dispute_id}/investigations/latest`: Hydrate latest investigation run snapshot.
+- `GET /api/v1/investigations/{investigation_id}`: Fetch investigation run state by ID.
+- `GET /api/v1/investigations/{investigation_id}/evidence`: List collected evidence items.
+- `GET /api/v1/investigations/{investigation_id}/stream`: Real-time Server-Sent Events stream.
 
 ### Human-in-the-Loop Reviews
-- `POST /api/v1/disputes/{id}/investigations/{inv_id}/review`:
-  - Body: `{"decision": "approve" | "reject" | "request_revision", "guidance": "string"}`
+- `POST /api/v1/investigations/{investigation_id}/resume`:
+  - Body: `{"decision": "approve" | "deny" | "request_revision", "comment": "string", "guidance": "string"}`
 
 ### SentinelPulse Real-Time Gateway
-- `POST /v1/classify`: Real-time SMS inspection:
-  - Request: `{"sender_phone": "+12025550199", "message_body": "Your code is 123456", "client_ip": "1.2.3.4"}`
-  - Response: `{"verdict": "ALLOW" | "FLAG" | "BLOCK", "risk_score": 0.05, "latency_ms": 1.2}`
-- `POST /v1/events/batch`: High-throughput batch classification.
+- `POST /v1/classify` (alias of `POST /api/v1/telecom/classify`): Real-time SMS inspection:
+  - Request: `{"sender": "+12025550199", "recipient": "+12025550100", "message": "Your code is 123456", "ip": "1.2.3.4", "carrier": "Verizon Wireless", "escalate": false}`
+  - Response: `{"verdict": "ALLOW" | "FLAG" | "BLOCK", "fraud_score": 0.05, "latency_ms": 1.2, "signals": ["ML:BENIGN_CLASSIFICATION"], "velocity": {"velocity_10s": 1, "velocity_60s": 1, "velocity_1h": 1}, "model_version": "1.0.0", "ml_signal_status": "valid", "ml_signal_valid": true}`
+- `POST /v1/events/batch` (alias of `POST /api/v1/telecom/events/batch`): High-throughput batch classification.
+- `GET /api/v1/telecom/health`: Runtime ONNX and Redis velocity health telemetry.
 - `GET /metrics`: Prometheus metrics.

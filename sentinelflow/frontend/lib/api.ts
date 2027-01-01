@@ -4,6 +4,7 @@ import type {
   AuditCorrectionResponse,
   AuditIntegrity,
   AuditRecord,
+  DisputeDetail,
   DisputeSummary,
   EvalSuiteReport,
   InvestigationRun,
@@ -52,6 +53,10 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 
 export const listDisputes = async (): Promise<DisputeSummary[]> => {
   return request<DisputeSummary[]>("/disputes");
+};
+
+export const getDisputeDetail = async (disputeId: string): Promise<DisputeDetail> => {
+  return request<DisputeDetail>(`/disputes/${disputeId}`);
 };
 
 export const resetDisputesToDefaults = async (): Promise<DisputeSummary[]> => {
@@ -157,6 +162,21 @@ export const getAuditArtifact = async (
 
 export const getLatestEvaluation = async (): Promise<EvalSuiteReport> => {
   return request<EvalSuiteReport>("/evals/latest");
+};
+
+export type BackendHealthStatus = {
+  status: string;
+  llm_configured?: boolean;
+  llm_verified?: boolean;
+  execution_mode?: "live_llm" | "configured_unverified" | "heuristic_fallback" | string;
+  model_provider?: string;
+  model_name?: string;
+  configured_model_name?: string;
+  last_provider_error?: string | null;
+};
+
+export const getBackendHealth = async (): Promise<BackendHealthStatus> => {
+  return request<BackendHealthStatus>("/health");
 };
 
 export const triggerEvaluationRun = async (): Promise<EvalSuiteReport> => {

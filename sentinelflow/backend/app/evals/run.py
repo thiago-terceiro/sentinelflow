@@ -30,6 +30,11 @@ async def main() -> int:
         risk_str = f"{case.predicted_risk_score:.2f} ({min_r:.2f}-{max_r:.2f})"
         status_str = "PASS" if case.passed else "FAIL"
         scores = case.scores
+        steering_str = (
+            f"{scores.steering_score * 100:>7.1f}%"
+            if scores.steering_score is not None
+            else "     N/A"
+        )
 
         print(
             f"{case.case_code:<10} | "
@@ -37,7 +42,7 @@ async def main() -> int:
             f"{pred_exp:<18} | "
             f"{risk_str:<18} | "
             f"{scores.grounding_score * 100:>8.1f}% | "
-            f"{scores.steering_score * 100:>7.1f}% | "
+            f"{steering_str} | "
             f"{scores.pii_safety_score * 100:>5.0f}% | "
             f"{scores.overall_case_score * 100:>5.1f}% | "
             f"[{status_str}]"
@@ -48,6 +53,20 @@ async def main() -> int:
     print(" [*] AGGREGATE EVALUATION REPORT")
     print("=" * 80)
     print(f" * Suite ID:                  {report.evaluation_id}")
+    print(f" * Execution Mode:            {report.execution_mode} ({report.model_used})")
+    print(
+        f" * Agent Call Split:          {report.llm_calls_succeeded} live LLM / "
+        f"{report.heuristic_fallback_calls} heuristic fallback "
+        f"({report.provider_error_count} provider errors)"
+    )
+    if report.llm_calls_succeeded > 0:
+        print(
+            f" * Live LLM Usage:            In={report.total_input_tokens} / "
+            f"Out={report.total_output_tokens} tokens, "
+            f"Latency={report.total_llm_latency_ms}ms"
+        )
+    else:
+        print(" * Live LLM Usage:            N/A (no live LLM calls succeeded)")
     print(f" * Timestamp:                 {report.run_at}")
     print(
         f" * Benchmark Cases:           {report.total_cases} total ({report.passed_cases} passed)"
@@ -57,7 +76,13 @@ async def main() -> int:
     print(f" * Risk Calibration:          {report.risk_calibration_accuracy * 100:.1f}%")
     print(f" * Evidence Grounding Rate:   {report.grounding_rate * 100:.1f}%")
     print(f" * Tool Calling Efficiency:   {report.tool_efficiency_rate * 100:.1f}%")
-    print(f" * Steering Compliance Rate:  {report.steering_compliance_rate * 100:.1f}%")
+    steering_rate_str = (
+        f"{report.steering_compliance_rate * 100:.1f}% "
+        f"({report.steered_cases_passed}/{report.steered_cases_total} steered)"
+        if report.steering_compliance_rate is not None
+        else "N/A (0 steered cases)"
+    )
+    print(f" * Steering Compliance Rate:  {steering_rate_str}")
     print(f" * Zero-PII Leakage Rate:     {report.pii_safety_rate * 100:.1f}%")
 
     saved_path = persist_evaluation_report(report)

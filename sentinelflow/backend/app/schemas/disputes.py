@@ -33,9 +33,9 @@ class DisputeDetail(DisputeSummary):
 
 
 class DisputeCreateRequest(BaseModel):
-    case_code: str | None = None
+    case_code: str | None = Field(default=None, max_length=32)
     title: str = Field(min_length=3, max_length=255)
-    narrative: str = Field(min_length=3)
+    narrative: str = Field(min_length=3, max_length=10000)
     customer_id: str = Field(min_length=3, max_length=64)
     merchant_id: str = Field(min_length=3, max_length=64)
     amount: float = Field(gt=0)

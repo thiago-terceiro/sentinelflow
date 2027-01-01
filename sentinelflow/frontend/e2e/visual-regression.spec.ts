@@ -113,7 +113,11 @@ test.describe("SentinelFlow Deterministic Visual, Layout & UX Regression Suite",
         const icon = h1.querySelector('[data-testid="hero-title-icon"]')!;
         const spans = Array.from(heroCard.querySelectorAll("span"));
         const stageBadge = spans.find((s) => (s.textContent || "").trim().match(/^Stage [12]:/i))!;
-        const statusSpan = spans.find((s) => (s.textContent || "").trim().match(/ACTIVE$/i))!;
+        const statusSpan =
+          heroCard.querySelector<HTMLElement>('[data-testid="disputes-engine-status-badge"]') ??
+          spans.find((s) =>
+            Boolean((s.textContent || "").trim().match(/^(?:LIVE GATEWAY|GATEWAY RECONNECTING)/i))
+          )!;
         return {
           stageTop: stageBadge.getBoundingClientRect().top,
           statusTop: statusSpan.getBoundingClientRect().top,

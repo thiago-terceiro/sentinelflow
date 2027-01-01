@@ -104,6 +104,7 @@ export const AuditPage = () => {
   };
 
   const handleExportFinetuningDataset = async (type: "dpo" | "sft" = "dpo") => {
+    setError(null);
     try {
       const { filename, content } = await downloadTuningDataset(type, "jsonl");
       const blob = new Blob([content], { type: "application/x-ndjson" });
@@ -113,34 +114,8 @@ export const AuditPage = () => {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-    } catch {
-      // Fallback export from local memory
-      const llmRecords = records.filter(
-        (r) =>
-          r.event_name === "investigation.llm_iteration" ||
-          r.event_name === "investigation.synthesis"
-      );
-      const dataset = llmRecords.map((r) => {
-        const p = r.payload;
-        return {
-          id: r.id,
-          event_name: r.event_name,
-          model_used: p.model_used,
-          prompt_text: p.prompt_text,
-          thought_process: p.thought_process ?? p.reasoning_text,
-          output_text: p.output_text,
-          recommendation: p.recommendation,
-          audit_hash: r.row_hash,
-        };
-      });
-      const jsonStr = JSON.stringify(dataset, null, 2);
-      const blob = new Blob([jsonStr], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `sentinelflow-ai-eval-dataset-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export tuning dataset.");
     }
   };
 
@@ -404,7 +379,11 @@ export const AuditPage = () => {
       ) : (
         <>
           {/* Compliance & Integrity Status Cards */}
-          <AuditComplianceCards integrity={integrity} recordCount={records.length} />
+          <AuditComplianceCards
+            integrity={integrity}
+            recordCount={records.length}
+            isLoading={isLoading}
+          />
 
           {/* Filter and Search Bar */}
           <div
@@ -487,10 +466,14 @@ export const AuditPage = () => {
               >
                 <option value="all">All Events</option>
                 <option value="investigation.llm_iteration">LLM Iterations (Reasoning)</option>
-                <option value="investigation.synthesis">Synthesis & Verdict</option>
+                <option value="investigation.synthesis">Synthesis &amp; Verdict</option>
                 <option value="investigation.tool_executed">Tool Executions</option>
                 <option value="investigation.analyzer_executed">Analyzer Executions</option>
-                <option value="approval.decision">Reviewer Steering & Approvals</option>
+                <option value="investigation.approval_recorded">
+                  Reviewer Steering &amp; Approvals
+                </option>
+                <option value="investigation.audit_correction">Auditor Corrections</option>
+                <option value="investigation.finalized">Finalized Investigations</option>
               </select>
 
               <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: 4 }}>Limit:</span>

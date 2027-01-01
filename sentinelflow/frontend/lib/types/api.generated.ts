@@ -28,8 +28,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ready */
-        get: operations["ready_api_v1_ready_get"];
+        /** Ready Endpoint */
+        get: operations["ready_endpoint_api_v1_ready_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -84,6 +84,23 @@ export interface paths {
         put?: never;
         /** Reset Disputes To Defaults */
         post: operations["reset_disputes_to_defaults_api_v1_disputes_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/disputes/{dispute_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dispute Detail */
+        get: operations["get_dispute_detail_api_v1_disputes__dispute_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -989,6 +1006,47 @@ export interface components {
             title: string;
             /** Evaluation Category */
             evaluation_category: string;
+            /**
+             * Steered
+             * @default false
+             */
+            steered: boolean;
+            /**
+             * Execution Mode
+             * @default heuristic_baseline
+             * @enum {string}
+             */
+            execution_mode: "heuristic_baseline" | "heuristic_fallback" | "mixed_fallback" | "live_llm";
+            /**
+             * Model Used
+             * @default deterministic-heuristic
+             */
+            model_used: string;
+            /**
+             * Llm Calls Succeeded
+             * @default 0
+             */
+            llm_calls_succeeded: number;
+            /**
+             * Heuristic Fallback Calls
+             * @default 0
+             */
+            heuristic_fallback_calls: number;
+            /**
+             * Provider Error Count
+             * @default 0
+             */
+            provider_error_count: number;
+            /** Provider Errors */
+            provider_errors?: string[];
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens?: number | null;
+            /** Total Llm Latency Ms */
+            total_llm_latency_ms?: number | null;
             /** Predicted Recommendation */
             predicted_recommendation: string;
             /** Expected Recommendation */
@@ -1032,9 +1090,9 @@ export interface components {
             tool_efficiency_score: number;
             /**
              * Steering Score
-             * @description Score from 0.0 to 1.0 for reviewer steering compliance
+             * @description Score from 0.0 to 1.0 for reviewer steering compliance (None if unsteered)
              */
-            steering_score: number;
+            steering_score?: number | null;
             /**
              * Pii Safety Score
              * @description 1.0 if clean, 0.0 if unredacted PII detected
@@ -1164,10 +1222,76 @@ export interface components {
             evaluation_id: string;
             /** Run At */
             run_at: string;
+            /**
+             * Execution Mode
+             * @default heuristic_baseline
+             * @enum {string}
+             */
+            execution_mode: "heuristic_baseline" | "heuristic_fallback" | "mixed_fallback" | "live_llm";
+            /**
+             * Model Used
+             * @default deterministic-heuristic
+             */
+            model_used: string;
+            /**
+             * Llm Configured
+             * @default false
+             */
+            llm_configured: boolean;
             /** Total Cases */
             total_cases: number;
             /** Passed Cases */
             passed_cases: number;
+            /**
+             * Live Llm Cases
+             * @default 0
+             */
+            live_llm_cases: number;
+            /**
+             * Mixed Fallback Cases
+             * @default 0
+             */
+            mixed_fallback_cases: number;
+            /**
+             * Heuristic Cases
+             * @default 0
+             */
+            heuristic_cases: number;
+            /**
+             * Llm Calls Succeeded
+             * @default 0
+             */
+            llm_calls_succeeded: number;
+            /**
+             * Heuristic Fallback Calls
+             * @default 0
+             */
+            heuristic_fallback_calls: number;
+            /**
+             * Provider Error Count
+             * @default 0
+             */
+            provider_error_count: number;
+            /** Provider Errors */
+            provider_errors?: string[];
+            /** Total Input Tokens */
+            total_input_tokens?: number | null;
+            /** Total Output Tokens */
+            total_output_tokens?: number | null;
+            /** Total Reasoning Tokens */
+            total_reasoning_tokens?: number | null;
+            /** Total Llm Latency Ms */
+            total_llm_latency_ms?: number | null;
+            /**
+             * Steered Cases Total
+             * @default 0
+             */
+            steered_cases_total: number;
+            /**
+             * Steered Cases Passed
+             * @default 0
+             */
+            steered_cases_passed: number;
             /** Overall Score */
             overall_score: number;
             /** Decision Accuracy */
@@ -1179,7 +1303,7 @@ export interface components {
             /** Tool Efficiency Rate */
             tool_efficiency_rate: number;
             /** Steering Compliance Rate */
-            steering_compliance_rate: number;
+            steering_compliance_rate?: number | null;
             /** Pii Safety Rate */
             pii_safety_rate: number;
             /**
@@ -1187,6 +1311,11 @@ export interface components {
              * @enum {string}
              */
             status: "passed" | "failed";
+            /**
+             * Methodology Note
+             * @default
+             */
+            methodology_note: string;
             /** Cases */
             cases: components["schemas"]["CaseEvalResult"][];
         };
@@ -1585,13 +1714,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: string;
+                        [key: string]: unknown;
                     };
                 };
             };
         };
     };
-    ready_api_v1_ready_get: {
+    ready_endpoint_api_v1_ready_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1704,6 +1833,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DisputeSummary"][];
+                };
+            };
+        };
+    };
+    get_dispute_detail_api_v1_disputes__dispute_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

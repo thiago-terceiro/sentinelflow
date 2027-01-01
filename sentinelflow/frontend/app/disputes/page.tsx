@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
 import { useSentinelPulse } from "@/components/SentinelPulseProvider";
+import { type BackendHealthStatus, getBackendHealth } from "@/lib/api";
 import { getDisputesCached, invalidateDisputesCache, peekDisputesCache } from "@/lib/disputesCache";
 import type { DisputeSummary } from "@/lib/types";
 
@@ -40,6 +41,27 @@ const DisputesPage = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [resetCount, setResetCount] = useState<number>(0);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const fetchHealth = async () => {
+      try {
+        const status = await getBackendHealth();
+        if (active) {
+          setBackendHealth(status);
+        }
+      } catch {
+        if (active) {
+          setBackendHealth(null);
+        }
+      }
+    };
+    void fetchHealth();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleReset = () => {
@@ -116,6 +138,26 @@ const DisputesPage = () => {
     return disputes.filter((d) => d.status.toUpperCase() === statusFilter);
   }, [disputes, statusFilter]);
 
+  const isLiveLlm =
+    backendHealth?.execution_mode === "live_llm" && backendHealth?.llm_verified !== false;
+  const isConfiguredUnverified = backendHealth?.execution_mode === "configured_unverified";
+  const isProviderFailureFallback =
+    backendHealth?.execution_mode === "heuristic_fallback" &&
+    backendHealth?.llm_configured === true;
+  let engineStatusLabel = "DETERMINISTIC HEURISTIC MODE (NO LLM KEY)";
+  if (isLiveLlm) {
+    engineStatusLabel = `LIVE LLM (${backendHealth?.model_name ?? "configured"})`;
+  } else if (isConfiguredUnverified) {
+    engineStatusLabel = `LLM KEY CONFIGURED (UNVERIFIED · ${backendHealth?.configured_model_name ?? backendHealth?.model_name ?? "model"})`;
+  } else if (isProviderFailureFallback) {
+    engineStatusLabel = "HEURISTIC FALLBACK (PROVIDER UNAVAILABLE)";
+  }
+  const statusBadgeText = hasSession
+    ? `LANGGRAPH + ${engineStatusLabel}`
+    : `SIGN IN REQUIRED · LANGGRAPH (${engineStatusLabel})`;
+  const sessionDotColor = isLiveLlm ? "#22c55e" : "#2563eb";
+  const statusDotColor = hasSession ? sessionDotColor : "#eab308";
+
   return (
     <main
       style={{
@@ -170,11 +212,12 @@ const DisputesPage = () => {
               width: 8,
               height: 8,
               borderRadius: "50%",
-              backgroundColor: "#22c55e",
-              boxShadow: "0 0 8px #22c55e",
+              backgroundColor: statusDotColor,
+              boxShadow: `0 0 8px ${statusDotColor}`,
             }}
           />
           <span
+            data-testid="disputes-engine-status-badge"
             style={{
               fontSize: 11,
               fontWeight: 800,
@@ -183,7 +226,7 @@ const DisputesPage = () => {
               textTransform: "uppercase",
             }}
           >
-            LANGGRAPH + GPT-4 INVESTIGATION ACTIVE
+            {statusBadgeText}
           </span>
         </div>
 
@@ -345,7 +388,7 @@ const DisputesPage = () => {
                       border: "1px solid var(--panel-border)",
                     }}
                   >
-                    {filteredDisputes.length} cases
+                    {filteredDisputes.length} {filteredDisputes.length === 1 ? "case" : "cases"}
                   </span>
                   <button
                     type="button"

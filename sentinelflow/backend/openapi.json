@@ -18,9 +18,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "type": "object",
                   "title": "Response Health Api V1 Health Get"
                 }
@@ -35,8 +33,8 @@
         "tags": [
           "health"
         ],
-        "summary": "Ready",
-        "operationId": "ready_api_v1_ready_get",
+        "summary": "Ready Endpoint",
+        "operationId": "ready_endpoint_api_v1_ready_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -47,7 +45,7 @@
                     "type": "string"
                   },
                   "type": "object",
-                  "title": "Response Ready Api V1 Ready Get"
+                  "title": "Response Ready Endpoint Api V1 Ready Get"
                 }
               }
             }
@@ -173,6 +171,54 @@
                   },
                   "type": "array",
                   "title": "Response Reset Disputes To Defaults Api V1 Disputes Reset Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/disputes/{dispute_id}": {
+      "get": {
+        "tags": [
+          "disputes",
+          "investigations"
+        ],
+        "summary": "Get Dispute Detail",
+        "operationId": "get_dispute_detail_api_v1_disputes__dispute_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dispute_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dispute Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1245,7 +1291,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/mcp/messages": {
@@ -1257,6 +1308,11 @@
         "summary": "Mcp Messages Transport",
         "description": "Handle incoming JSON-RPC 2.0 messages from agents over MCP protocol.",
         "operationId": "mcp_messages_transport_api_v1_mcp_messages_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -1330,7 +1386,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/mcp/messages": {
@@ -1342,6 +1403,11 @@
         "summary": "Mcp Messages Transport",
         "description": "Handle incoming JSON-RPC 2.0 messages from agents over MCP protocol.",
         "operationId": "mcp_messages_transport_mcp_messages_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "session_id",
@@ -2026,6 +2092,93 @@
             "type": "string",
             "title": "Evaluation Category"
           },
+          "steered": {
+            "type": "boolean",
+            "title": "Steered",
+            "default": false
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "heuristic_baseline",
+              "heuristic_fallback",
+              "mixed_fallback",
+              "live_llm"
+            ],
+            "title": "Execution Mode",
+            "default": "heuristic_baseline"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used",
+            "default": "deterministic-heuristic"
+          },
+          "llm_calls_succeeded": {
+            "type": "integer",
+            "title": "Llm Calls Succeeded",
+            "default": 0
+          },
+          "heuristic_fallback_calls": {
+            "type": "integer",
+            "title": "Heuristic Fallback Calls",
+            "default": 0
+          },
+          "provider_error_count": {
+            "type": "integer",
+            "title": "Provider Error Count",
+            "default": 0
+          },
+          "provider_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Errors"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "total_llm_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Llm Latency Ms"
+          },
           "predicted_recommendation": {
             "type": "string",
             "title": "Predicted Recommendation"
@@ -2110,9 +2263,16 @@
             "description": "Score from 0.0 to 1.0 for tool coverage & efficiency"
           },
           "steering_score": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Steering Score",
-            "description": "Score from 0.0 to 1.0 for reviewer steering compliance"
+            "description": "Score from 0.0 to 1.0 for reviewer steering compliance (None if unsteered)"
           },
           "pii_safety_score": {
             "type": "number",
@@ -2136,7 +2296,6 @@
           "risk_score",
           "grounding_score",
           "tool_efficiency_score",
-          "steering_score",
           "pii_safety_score",
           "overall_case_score",
           "passed"
@@ -2194,7 +2353,8 @@
           "case_code": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 32
               },
               {
                 "type": "null"
@@ -2210,6 +2370,7 @@
           },
           "narrative": {
             "type": "string",
+            "maxLength": 10000,
             "minLength": 3,
             "title": "Narrative"
           },
@@ -2402,6 +2563,27 @@
             "type": "string",
             "title": "Run At"
           },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "heuristic_baseline",
+              "heuristic_fallback",
+              "mixed_fallback",
+              "live_llm"
+            ],
+            "title": "Execution Mode",
+            "default": "heuristic_baseline"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used",
+            "default": "deterministic-heuristic"
+          },
+          "llm_configured": {
+            "type": "boolean",
+            "title": "Llm Configured",
+            "default": false
+          },
           "total_cases": {
             "type": "integer",
             "title": "Total Cases"
@@ -2409,6 +2591,97 @@
           "passed_cases": {
             "type": "integer",
             "title": "Passed Cases"
+          },
+          "live_llm_cases": {
+            "type": "integer",
+            "title": "Live Llm Cases",
+            "default": 0
+          },
+          "mixed_fallback_cases": {
+            "type": "integer",
+            "title": "Mixed Fallback Cases",
+            "default": 0
+          },
+          "heuristic_cases": {
+            "type": "integer",
+            "title": "Heuristic Cases",
+            "default": 0
+          },
+          "llm_calls_succeeded": {
+            "type": "integer",
+            "title": "Llm Calls Succeeded",
+            "default": 0
+          },
+          "heuristic_fallback_calls": {
+            "type": "integer",
+            "title": "Heuristic Fallback Calls",
+            "default": 0
+          },
+          "provider_error_count": {
+            "type": "integer",
+            "title": "Provider Error Count",
+            "default": 0
+          },
+          "provider_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Errors"
+          },
+          "total_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Input Tokens"
+          },
+          "total_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Output Tokens"
+          },
+          "total_reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Reasoning Tokens"
+          },
+          "total_llm_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Llm Latency Ms"
+          },
+          "steered_cases_total": {
+            "type": "integer",
+            "title": "Steered Cases Total",
+            "default": 0
+          },
+          "steered_cases_passed": {
+            "type": "integer",
+            "title": "Steered Cases Passed",
+            "default": 0
           },
           "overall_score": {
             "type": "number",
@@ -2431,7 +2704,14 @@
             "title": "Tool Efficiency Rate"
           },
           "steering_compliance_rate": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Steering Compliance Rate"
           },
           "pii_safety_rate": {
@@ -2445,6 +2725,11 @@
               "failed"
             ],
             "title": "Status"
+          },
+          "methodology_note": {
+            "type": "string",
+            "title": "Methodology Note",
+            "default": ""
           },
           "cases": {
             "items": {
@@ -2465,7 +2750,6 @@
           "risk_calibration_accuracy",
           "grounding_rate",
           "tool_efficiency_rate",
-          "steering_compliance_rate",
           "pii_safety_rate",
           "status",
           "cases"
