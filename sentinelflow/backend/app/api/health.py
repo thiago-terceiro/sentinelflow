@@ -10,7 +10,7 @@ from app.api.deps import DBSessionDep
 from app.config import get_settings
 from app.errors import AppError
 from app.graph.graph import validate_production_checkpointer
-from app.services.model_gateway import get_gateway_runtime_status
+from app.services.model_gateway import get_gateway_runtime_status, resolve_llm_api_key
 from app.telecom.onnx_engine import get_inference_engine
 from app.telemetry import telemetry_operator_status
 
@@ -110,7 +110,7 @@ async def ready(session: DBSessionDep, request: Any = None) -> dict[str, str]:
 
     settings = get_settings()
     if settings.APP_ENV == "production":
-        if not settings.OPENAI_API_KEY:
+        if not resolve_llm_api_key(settings):
             raise AppError(
                 code="READINESS_PROVIDER_NOT_CONFIGURED",
                 message="Required provider configuration is unavailable.",

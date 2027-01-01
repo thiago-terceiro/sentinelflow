@@ -134,7 +134,8 @@ def _build_methodology_note(
             "cases only (heuristic fallback appends sanitized reviewer_guidance verbatim)."
         )
     return (
-        "Executed in deterministic heuristic_baseline mode (OPENAI_API_KEY unset); "
+        "Executed in deterministic heuristic_baseline mode "
+        "(GEMINI_API_KEY / OPENAI_API_KEY unset); "
         "steering_compliance_rate covers steered cases only (note: heuristic fallback "
         "appends sanitized reviewer_guidance verbatim rather than evaluating live LLM "
         "instruction adherence)."
@@ -422,9 +423,7 @@ async def run_evaluation_suite(
     live_llm_cases = sum(1 for c in case_results if c.execution_mode == "live_llm")
     mixed_fallback_cases = sum(1 for c in case_results if c.execution_mode == "mixed_fallback")
     heuristic_cases = sum(
-        1
-        for c in case_results
-        if c.execution_mode in ("heuristic_baseline", "heuristic_fallback")
+        1 for c in case_results if c.execution_mode in ("heuristic_baseline", "heuristic_fallback")
     )
     llm_calls_succeeded = sum(c.llm_calls_succeeded for c in case_results)
     heuristic_fallback_calls = sum(c.heuristic_fallback_calls for c in case_results)

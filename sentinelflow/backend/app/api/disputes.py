@@ -181,6 +181,39 @@ async def _resolve_dispute(session: AsyncSession, dispute_id: str) -> DisputeRec
     return result.scalar_one_or_none()
 
 
+@router.get("/disputes/{dispute_id}", response_model=DisputeDetail)
+async def get_dispute_detail(
+    dispute_id: str,
+    session: DBSessionDep,
+    principal: PrincipalDep,
+) -> DisputeDetail:
+    principal.require_any(
+        Role.INVESTIGATOR,
+        Role.SENIOR_INVESTIGATOR,
+        Role.REVIEWER,
+        Role.AUDITOR,
+        Role.ADMIN,
+    )
+    dispute = await _resolve_dispute(session, dispute_id)
+    if dispute is None:
+        raise NotFoundError("DISPUTE_NOT_FOUND", "Dispute was not found.")
+    return DisputeDetail(
+        id=dispute.id,
+        case_code=dispute.case_code,
+        title=dispute.title,
+        amount=dispute.amount,
+        currency=dispute.currency,
+        status=cast(DisputeStatus, dispute.status),
+        created_at=dispute.created_at,
+        customer_id=dispute.customer_id,
+        merchant_id=dispute.merchant_id,
+        narrative=dispute.narrative,
+        tags=list(dispute.attributes.get("tags", []))
+        if isinstance(dispute.attributes, dict)
+        else [],
+    )
+
+
 @router.post("/disputes/{dispute_id}/investigations", response_model=InvestigationRun)
 async def start_investigation(
     dispute_id: str,

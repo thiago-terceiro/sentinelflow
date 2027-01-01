@@ -21,7 +21,7 @@ from app.schemas.approval import ApprovalDecision, ApprovalRecord
 from app.security import Principal, Role
 from app.services.audit import record_audit_event
 from app.services.investigations import schedule_resume, to_run
-from app.services.trace_safety import sanitize_for_external_llm, sanitize_for_telemetry
+from app.services.trace_safety import sanitize_for_external_llm
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["mcp", "protocols"])
@@ -59,11 +59,20 @@ def _resolve_effective_role(principal: Principal, allowed_roles: tuple[Role, ...
     raise AuthorizationError()
 
 
+class _MCPToolInputError(Exception):
+    """Validation error with a static, safe message safe to return over JSON-RPC."""
+
+    def __init__(self, public_message: str) -> None:
+        super().__init__(public_message)
+        self.public_message = public_message
+
+
 def _require_non_empty_str(args: dict[str, Any], field: str) -> str:
     raw = args.get(field)
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"{field} is required and must be a non-empty string.")
+        raise _MCPToolInputError(f"{field} is required and must be a non-empty string.")
     return raw.strip()
+
 
 MCP_TOOLS_SPEC: list[dict[str, Any]] = [
     {
@@ -231,7 +240,7 @@ async def _execute_mcp_tool(
         principal.require_any(*_DISPUTE_READ_ROLES)
         raw_limit = args.get("limit", 10)
         if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
-            raise ValueError("limit must be an integer.")
+            raise _MCPToolInputError("limit must be an integer.")
         limit = max(1, min(raw_limit, 100))
         stmt = select(DisputeRecord).order_by(DisputeRecord.created_at.desc()).limit(limit)
         raw_status = args.get("status")
@@ -293,16 +302,14 @@ async def _execute_mcp_tool(
         )
         record = await session.get(InvestigationRecord, investigation_id)
         if record is None:
-            raise ValueError(f"Investigation was not found: {investigation_id}")
+            raise _MCPToolInputError("Investigation was not found.")
         if record.dispute_id != dispute_id:
-            raise ValueError(
-                f"Investigation {investigation_id} does not belong to dispute {dispute_id}."
-            )
+            raise _MCPToolInputError("Investigation does not belong to the specified dispute.")
         if record.status != "awaiting_approval":
-            raise ValueError("Investigation is not awaiting approval.")
+            raise _MCPToolInputError("Investigation is not awaiting approval.")
         scheduled = await schedule_resume(record.id, approval_input.model_dump())
         if not scheduled:
-            raise ValueError("Investigation is already running or could not be scheduled.")
+            raise _MCPToolInputError("Investigation is already running or could not be scheduled.")
         existing_timeline = getattr(record, "timeline_events", None)
         if isinstance(existing_timeline, list):
             record.timeline_events = [
@@ -364,7 +371,7 @@ async def _execute_mcp_tool(
         verdict = await classify_telecom_message(req, BackgroundTasks())
         return verdict.model_dump(mode="json")
 
-    raise ValueError(f"Unknown MCP tool: {name}")
+    raise _MCPToolInputError("Unknown MCP tool.")
 
 
 @router.post("/mcp/messages")
@@ -474,13 +481,21 @@ async def mcp_messages_transport(
             return JSONResponse(response_payload)
         except AppError:
             raise
-        except ValueError as exc:
-            safe_msg, _ = sanitize_for_telemetry(str(exc))
+        except _MCPToolInputError as exc:
             return JSONResponse(
                 {
                     "jsonrpc": "2.0",
                     "id": msg_id,
-                    "error": {"code": -32000, "message": safe_msg},
+                    "error": {"code": -32000, "message": exc.public_message},
+                }
+            )
+        except ValueError:
+            logger.warning("Invalid MCP tool parameters for tool %s", tool_name)
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "error": {"code": -32000, "message": "Invalid tool parameters."},
                 }
             )
         except Exception:

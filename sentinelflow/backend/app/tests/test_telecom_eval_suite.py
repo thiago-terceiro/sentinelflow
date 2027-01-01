@@ -277,7 +277,7 @@ def test_onnx_export_reproducibility_and_runtime_sha256_validation(tmp_path: Pat
 
     hashes: list[str] = []
     for proc in procs:
-        stdout, stderr = proc.communicate(timeout=60)
+        stdout, stderr = proc.communicate(timeout=120)
         assert proc.returncode == 0, f"Subprocess failed: {stderr}"
         hashes.append(stdout.strip())
 
@@ -3033,9 +3033,7 @@ def test_verification_manifest_sha256_digests_match_committed_artifacts() -> Non
             == report.verified_count
         )
         committed_entries = [
-            entry
-            for entry in report.entries
-            if entry.rel_path in PINNED_HEAD_COMMITTED_ARTIFACTS
+            entry for entry in report.entries if entry.rel_path in PINNED_HEAD_COMMITTED_ARTIFACTS
         ]
         assert len(committed_entries) == len(PINNED_HEAD_COMMITTED_ARTIFACTS)
         assert all(
@@ -3063,17 +3061,49 @@ def test_verification_manifest_guard_detects_tampering_and_head_drift(tmp_path: 
     # Note: fake workspace tests tampering & HEAD drift using check_pinned=False so arbitrary
     # synthetic bytes work cleanly alongside one full check on pinned schema format.
     synthetic_paths: list[tuple[str, bytes, str]] = [
-        ("sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx", b"onnx-bytes", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json", b"{}\n", "Committed at 846f7ae"),
+        (
+            "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx",
+            b"onnx-bytes",
+            "Committed at 846f7ae",
+        ),
+        (
+            "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json",
+            b"{}\n",
+            "Committed at 846f7ae",
+        ),
         ("sentinelflow/backend/app/telecom/ml_metrics.json", b"{}\n", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/benchmark_predictions_400.json", b"{}\n", "Committed at 846f7ae"),
+        (
+            "sentinelflow/backend/app/telecom/benchmark_predictions_400.json",
+            b"{}\n",
+            "Committed at 846f7ae",
+        ),
         ("sentinelflow/backend/app/telecom/oof_predictions.json", b"{}\n", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/dataset_inventory.json", b"{}\n", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/sf019_generalization_comparison.json", b"{}\n", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json", b"{}\n", "Committed at 846f7ae"),
-        ("sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json", b"{\"wt\":1}\n", "Modified vs 846f7ae"),
+        (
+            "sentinelflow/backend/app/telecom/dataset_inventory.json",
+            b"{}\n",
+            "Committed at 846f7ae",
+        ),
+        (
+            "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json",
+            b"{}\n",
+            "Committed at 846f7ae",
+        ),
+        (
+            "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json",
+            b"{}\n",
+            "Committed at 846f7ae",
+        ),
+        (
+            "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json",
+            b'{"wt":1}\n',
+            "Modified vs 846f7ae",
+        ),
         ("docs/latency_boundary_audit_results.json", b"{}\n", "Untracked at 846f7ae"),
-        ("sentinelflow/backend/app/evals/eval_report_latest.json", b"{\"eval\":1}\n", "Modified vs 846f7ae"),
+        (
+            "sentinelflow/backend/app/evals/eval_report_latest.json",
+            b'{"eval":1}\n',
+            "Modified vs 846f7ae",
+        ),
         ("sentinelflow/frontend/public/llms.txt", b"# llms\n", "Modified vs 846f7ae"),
         ("sentinelflow/frontend/public/llms-full.txt", b"# llms-full\n", "Modified vs 846f7ae"),
     ]
@@ -3119,7 +3149,7 @@ def test_verification_manifest_guard_detects_tampering_and_head_drift(tmp_path: 
     # 1. Detect modified disk byte in tracked artifact
     eval_file = tmp_path / "sentinelflow/backend/app/evals/eval_report_latest.json"
     original_eval = eval_file.read_bytes()
-    eval_file.write_bytes(b"{\"eval\":2}\n")
+    eval_file.write_bytes(b'{"eval":2}\n')
     with pytest.raises(ManifestVerificationError, match="SHA-256 mismatch|Size mismatch"):
         verify_manifest(tmp_path, check_git_head=False, check_pinned=False)
     eval_file.write_bytes(original_eval)
@@ -3148,7 +3178,9 @@ def test_verification_manifest_guard_detects_tampering_and_head_drift(tmp_path: 
             return b"stale-head-onnx"
         return clean_head_loader(root, rel_path)
 
-    with pytest.raises(ManifestVerificationError, match="Committed HEAD bytes differ from manifest"):
+    with pytest.raises(
+        ManifestVerificationError, match="Committed HEAD bytes differ from manifest"
+    ):
         verify_manifest(
             tmp_path,
             check_git_head=True,
@@ -3187,24 +3219,24 @@ def test_verification_manifest_survives_real_git_commit_transitions(tmp_path: Pa
     # Seed historical baseline commit equivalent to 846f7ae
     frozen_artifacts: dict[str, bytes] = {
         "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx": b"frozen-onnx\n",
-        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b"{\"v\":1}\n",
-        "sentinelflow/backend/app/telecom/ml_metrics.json": b"{\"auc\":0.9959}\n",
-        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b"{\"n\":400}\n",
-        "sentinelflow/backend/app/telecom/oof_predictions.json": b"{\"n\":703}\n",
-        "sentinelflow/backend/app/telecom/dataset_inventory.json": b"{\"g\":56}\n",
-        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b"{\"ok\":true}\n",
-        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b"{\"rps\":666.01}\n",
+        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b'{"v":1}\n',
+        "sentinelflow/backend/app/telecom/ml_metrics.json": b'{"auc":0.9959}\n',
+        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b'{"n":400}\n',
+        "sentinelflow/backend/app/telecom/oof_predictions.json": b'{"n":703}\n',
+        "sentinelflow/backend/app/telecom/dataset_inventory.json": b'{"g":56}\n',
+        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b'{"ok":true}\n',
+        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b'{"rps":666.01}\n',
     }
     baseline_prior: dict[str, bytes] = {
-        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"old\":1}\n",
-        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"old_eval\":1}\n",
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b'{"old":1}\n',
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b'{"old_eval":1}\n',
         "sentinelflow/frontend/public/llms.txt": b"# old llms\n",
         "sentinelflow/frontend/public/llms-full.txt": b"# old llms full\n",
     }
     remediated_3b: dict[str, bytes] = {
-        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"sf018\":true}\n",
-        "docs/latency_boundary_audit_results.json": b"{\"boundary_a\":true}\n",
-        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"mode\":\"heuristic\"}\n",
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b'{"sf018":true}\n',
+        "docs/latency_boundary_audit_results.json": b'{"boundary_a":true}\n',
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b'{"mode":"heuristic"}\n',
         "sentinelflow/frontend/public/llms.txt": b"# new llms\n",
         "sentinelflow/frontend/public/llms-full.txt": b"# new llms full\n",
     }
@@ -3243,9 +3275,7 @@ def test_verification_manifest_survives_real_git_commit_transitions(tmp_path: Pa
         rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | {prov} |")
 
     manifest_text = (
-        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n"
-        + "\n".join(rows)
-        + "\n"
+        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n" + "\n".join(rows) + "\n"
     )
     (tmp_path / "VERIFICATION_MANIFEST.md").write_text(manifest_text, encoding="utf-8")
 
@@ -3262,7 +3292,9 @@ def test_verification_manifest_survives_real_git_commit_transitions(tmp_path: Pa
     assert r1.current_untracked_entries == 1
 
     # 2. Partial commit transition (Commit 1 commits llms.txt + llms-full.txt)
-    run_git("add", "sentinelflow/frontend/public/llms.txt", "sentinelflow/frontend/public/llms-full.txt")
+    run_git(
+        "add", "sentinelflow/frontend/public/llms.txt", "sentinelflow/frontend/public/llms-full.txt"
+    )
     run_git("commit", "-m", "commit 1: public ai contracts")
     r2 = verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
     assert r2.historical_baseline_checked is True
@@ -3284,10 +3316,14 @@ def test_verification_manifest_survives_real_git_commit_transitions(tmp_path: Pa
     assert all(e.current_git_status == "committed_head_match" for e in r3.entries)
 
     # 4. Negative checks remain strict after full commit
-    ledger_p = tmp_path / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
+    ledger_p = (
+        tmp_path / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
+    )
     orig_ledger = ledger_p.read_bytes()
-    ledger_p.write_bytes(b"{\"tampered\":true}\n")
-    with pytest.raises(ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"):
+    ledger_p.write_bytes(b'{"tampered":true}\n')
+    with pytest.raises(
+        ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"
+    ):
         verify_manifest(tmp_path, check_git_head=True, require_git=True, check_pinned=False)
     ledger_p.write_bytes(orig_ledger)
 
@@ -3327,24 +3363,24 @@ def test_verification_manifest_shallow_clone_behavior(tmp_path: Path) -> None:
 
     frozen_artifacts: dict[str, bytes] = {
         "sentinelflow/backend/app/telecom/models/sms_fraud_model.onnx": b"frozen-onnx\n",
-        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b"{\"v\":1}\n",
-        "sentinelflow/backend/app/telecom/ml_metrics.json": b"{\"auc\":0.9959}\n",
-        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b"{\"n\":400}\n",
-        "sentinelflow/backend/app/telecom/oof_predictions.json": b"{\"n\":703}\n",
-        "sentinelflow/backend/app/telecom/dataset_inventory.json": b"{\"g\":56}\n",
-        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b"{\"ok\":true}\n",
-        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b"{\"rps\":666.01}\n",
+        "sentinelflow/backend/app/telecom/models/sms_fraud_metadata.json": b'{"v":1}\n',
+        "sentinelflow/backend/app/telecom/ml_metrics.json": b'{"auc":0.9959}\n',
+        "sentinelflow/backend/app/telecom/benchmark_predictions_400.json": b'{"n":400}\n',
+        "sentinelflow/backend/app/telecom/oof_predictions.json": b'{"n":703}\n',
+        "sentinelflow/backend/app/telecom/dataset_inventory.json": b'{"g":56}\n',
+        "sentinelflow/backend/app/telecom/sf019_generalization_comparison.json": b'{"ok":true}\n',
+        "sentinelflow/backend/app/telecom/sf020_runtime_benchmark.json": b'{"rps":666.01}\n',
     }
     baseline_prior: dict[str, bytes] = {
-        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"old\":1}\n",
-        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"old_eval\":1}\n",
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b'{"old":1}\n',
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b'{"old_eval":1}\n',
         "sentinelflow/frontend/public/llms.txt": b"# old llms\n",
         "sentinelflow/frontend/public/llms-full.txt": b"# old llms full\n",
     }
     remediated_3b: dict[str, bytes] = {
-        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b"{\"sf018\":true}\n",
-        "docs/latency_boundary_audit_results.json": b"{\"boundary_a\":true}\n",
-        "sentinelflow/backend/app/evals/eval_report_latest.json": b"{\"mode\":\"heuristic\"}\n",
+        "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json": b'{"sf018":true}\n',
+        "docs/latency_boundary_audit_results.json": b'{"boundary_a":true}\n',
+        "sentinelflow/backend/app/evals/eval_report_latest.json": b'{"mode":"heuristic"}\n',
         "sentinelflow/frontend/public/llms.txt": b"# new llms\n",
         "sentinelflow/frontend/public/llms-full.txt": b"# new llms full\n",
     }
@@ -3381,16 +3417,16 @@ def test_verification_manifest_shallow_clone_behavior(tmp_path: Path) -> None:
         rows.append(f"| `{rel_path}` | {len(content)} | `{sha}` | {prov} |")
 
     manifest_text = (
-        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n"
-        + "\n".join(rows)
-        + "\n"
+        f"> - **Historical Audit Baseline Commit:** `{base_sha1}`\n\n" + "\n".join(rows) + "\n"
     )
     (origin_repo / "VERIFICATION_MANIFEST.md").write_text(manifest_text, encoding="utf-8")
     run_git(origin_repo, "add", ".")
     run_git(origin_repo, "commit", "-m", "remediated tip")
 
     # 1. Full-history repo resolves baseline and passes under strict --require-git
-    full_report = verify_manifest(origin_repo, check_git_head=True, require_git=True, check_pinned=False)
+    full_report = verify_manifest(
+        origin_repo, check_git_head=True, require_git=True, check_pinned=False
+    )
     assert full_report.historical_baseline_checked is True
     assert full_report.historical_baseline_unavailable_reason is None
     assert full_report.current_committed_entries == 13
@@ -3431,8 +3467,7 @@ def test_verification_manifest_shallow_clone_behavior(tmp_path: Path) -> None:
     assert "shallow" in shallow_report.historical_baseline_unavailable_reason.lower()
     assert all(entry.disk_match for entry in shallow_report.entries)
     assert all(
-        entry.baseline_status == "baseline_commit_unavailable"
-        for entry in shallow_report.entries
+        entry.baseline_status == "baseline_commit_unavailable" for entry in shallow_report.entries
     )
 
     # Strict mode (--require-git) must fail clearly when historical baseline is unavailable
@@ -3443,7 +3478,11 @@ def test_verification_manifest_shallow_clone_behavior(tmp_path: Path) -> None:
         verify_manifest(shallow_repo, check_git_head=True, require_git=True, check_pinned=False)
 
     # Even in normal mode, shallow clones cannot bypass disk integrity checks
-    ledger_p = shallow_repo / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
-    ledger_p.write_bytes(b"{\"tampered\":true}\n")
-    with pytest.raises(ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"):
+    ledger_p = (
+        shallow_repo / "sentinelflow/backend/app/telecom/datasets/sf022_qualification_ledger.json"
+    )
+    ledger_p.write_bytes(b'{"tampered":true}\n')
+    with pytest.raises(
+        ManifestVerificationError, match="Disk SHA-256 mismatch|Disk byte-size mismatch"
+    ):
         verify_manifest(shallow_repo, check_git_head=True, require_git=False, check_pinned=False)

@@ -332,7 +332,9 @@ async def test_health_whitespace_api_key_reports_heuristic_fallback(
     reset_gateway_runtime_status()
     monkeypatch.setattr(
         "app.api.health.get_settings",
-        lambda: SimpleNamespace(APP_ENV="development", OPENAI_API_KEY="   ", MODEL_NAME="gpt-4.1-mini"),
+        lambda: SimpleNamespace(
+            APP_ENV="development", OPENAI_API_KEY="   ", MODEL_NAME="gpt-4.1-mini"
+        ),
     )
     payload = await health()
     assert payload["status"] == "ok"
@@ -532,7 +534,9 @@ async def test_normal_startup_with_valid_model_serves_health_readiness_and_isola
     _patch_lifespan_noop_infra(monkeypatch)
     monkeypatch.setattr(
         "app.api.health.get_settings",
-        lambda: SimpleNamespace(APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"),
+        lambda: SimpleNamespace(
+            APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"
+        ),
     )
     stub_store = _healthy_stub_velocity_store()
     monkeypatch.setattr("app.api.telecom.get_velocity_store", lambda: stub_store)
@@ -561,7 +565,9 @@ async def test_normal_startup_with_valid_model_serves_health_readiness_and_isola
             assert summary["warmup"]["completed"] is True
 
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
                 health_resp = await client.get("/api/v1/health")
                 assert health_resp.status_code == 200
                 assert health_resp.json()["status"] == "ok"
@@ -642,7 +648,9 @@ async def test_missing_or_corrupt_model_artifact_and_recovery_lifecycle(
     _patch_lifespan_noop_infra(monkeypatch)
     monkeypatch.setattr(
         "app.api.health.get_settings",
-        lambda: SimpleNamespace(APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"),
+        lambda: SimpleNamespace(
+            APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"
+        ),
     )
     stub_store = _healthy_stub_velocity_store()
     monkeypatch.setattr("app.api.telecom.get_velocity_store", lambda: stub_store)
@@ -856,7 +864,9 @@ async def test_ort_session_initialization_failure_reports_not_ready_and_degrades
     _patch_lifespan_noop_infra(monkeypatch)
     monkeypatch.setattr(
         "app.api.health.get_settings",
-        lambda: SimpleNamespace(APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"),
+        lambda: SimpleNamespace(
+            APP_ENV="development", OPENAI_API_KEY=None, MODEL_NAME="gpt-4.1-mini"
+        ),
     )
     stub_store = _healthy_stub_velocity_store()
     monkeypatch.setattr("app.api.telecom.get_velocity_store", lambda: stub_store)
@@ -1061,3 +1071,163 @@ async def test_redis_unavailable_with_valid_model_and_recovery(
         telecom_api.get_drift_monitor().reset()
         telecom_api._warmup_seeded = False
         telecom_api.seed_telecom_warmup(force=True)
+
+
+def test_gemini_default_settings_and_openai_backward_compatibility() -> None:
+    from app.config import (
+        DEFAULT_GEMINI_MODEL_NAME,
+        DEFAULT_OPENAI_MODEL_NAME,
+        GEMINI_OPENAI_COMPAT_BASE_URL,
+        Settings,
+    )
+
+    default_cfg = Settings(GEMINI_API_KEY=None, OPENAI_API_KEY=None)
+    assert default_cfg.MODEL_PROVIDER == "gemini"
+    assert default_cfg.MODEL_NAME == DEFAULT_GEMINI_MODEL_NAME
+    assert default_cfg.MODEL_BASE_URL == GEMINI_OPENAI_COMPAT_BASE_URL
+    assert default_cfg.resolved_llm_api_key == ""
+
+    compat_cfg = Settings(OPENAI_API_KEY="sk-legacy-openai-key", MODEL_NAME="gpt-4.1-mini")
+    assert compat_cfg.MODEL_PROVIDER == "openai_compatible"
+    assert compat_cfg.MODEL_NAME == DEFAULT_OPENAI_MODEL_NAME
+    assert compat_cfg.MODEL_BASE_URL is None
+    assert compat_cfg.resolved_llm_api_key == "sk-legacy-openai-key"
+
+    compat_default_model = Settings(OPENAI_API_KEY="sk-legacy-only-key")
+    assert compat_default_model.MODEL_PROVIDER == "openai_compatible"
+    assert compat_default_model.MODEL_NAME == DEFAULT_OPENAI_MODEL_NAME
+
+
+async def test_gemini_gateway_live_transition_and_key_redaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.health import health
+    from app.config import GEMINI_OPENAI_COMPAT_BASE_URL, Settings
+    from app.services import model_gateway
+    from app.services.model_gateway import ModelGateway, reset_gateway_runtime_status
+    from pydantic import BaseModel
+
+    class _DummySchema(BaseModel):
+        summary: str
+
+    captured_init: dict[str, Any] = {}
+    gemini_key = "AIzaSySyntheticTestKey1234567890123456"
+
+    class _FakeMsg:
+        usage_metadata = {"input_tokens": 10, "output_tokens": 5}
+        response_metadata = {"id": "resp_gem_1", "model_name": "gemini-2.5-flash"}
+        content = ""
+
+    class _OkStructured:
+        async def ainvoke(self, _messages: object) -> object:
+            return {"parsed": _DummySchema(summary="ok"), "raw": _FakeMsg()}
+
+    class _OkChat:
+        def __init__(self, **kwargs: object) -> None:
+            captured_init.update(kwargs)
+
+        def with_structured_output(self, _schema: object, **_kwargs: object) -> _OkStructured:
+            return _OkStructured()
+
+    monkeypatch.setattr(model_gateway, "ChatOpenAI", _OkChat)
+    settings = Settings(GEMINI_API_KEY=gemini_key, MODEL_MAX_RETRIES=0)
+    monkeypatch.setattr("app.api.health.get_settings", lambda: settings)
+    reset_gateway_runtime_status()
+    try:
+        initial = await health()
+        assert initial["execution_mode"] == "configured_unverified"
+        assert initial["model_provider"] == "gemini"
+        assert initial["configured_model_name"] == "gemini-2.5-flash"
+
+        gw = ModelGateway(settings)
+        res = await gw.generate_structured(
+            system_prompt="sys",
+            user_prompt="usr",
+            schema=_DummySchema,
+            prompt_template_id="tpl",
+            prompt_template_version="v1",
+            prompt_template_sha256="sha",
+        )
+        assert res is not None
+        assert captured_init["model"] == "gemini-2.5-flash"
+        assert captured_init["base_url"] == GEMINI_OPENAI_COMPAT_BASE_URL
+        assert captured_init["api_key"].get_secret_value() == gemini_key
+
+        verified = await health()
+        assert verified["execution_mode"] == "live_llm"
+        assert verified["llm_verified"] is True
+        assert verified["model_provider"] == "gemini"
+        assert verified["model_name"] == "gemini-2.5-flash"
+
+        class _FailStructured:
+            async def ainvoke(self, _messages: object) -> object:
+                raise RuntimeError(f"upstream error for {gemini_key}")
+
+        class _FailChat:
+            def __init__(self, **_kwargs: object) -> None:
+                pass
+
+            def with_structured_output(self, _schema: object, **_kwargs: object) -> _FailStructured:
+                return _FailStructured()
+
+        monkeypatch.setattr(model_gateway, "ChatOpenAI", _FailChat)
+        failed_res = await gw.generate_structured(
+            system_prompt="sys",
+            user_prompt="usr",
+            schema=_DummySchema,
+            prompt_template_id="tpl",
+            prompt_template_version="v1",
+            prompt_template_sha256="sha",
+        )
+        assert failed_res is None
+        failed_health = await health()
+        assert failed_health["execution_mode"] == "heuristic_fallback"
+        assert gemini_key not in str(failed_health["last_provider_error"])
+        assert "[REDACTED_API_KEY]" in str(failed_health["last_provider_error"])
+    finally:
+        reset_gateway_runtime_status()
+
+
+async def test_ready_production_accepts_gemini_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _FakeSession(
+        {
+            "disputes": "disputes",
+            "investigations": "investigations",
+            "audit_records": "audit_records",
+        }
+    )
+    monkeypatch.setattr("app.api.health.validate_production_checkpointer", lambda: None)
+
+    async def _ok_redis(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.health.check_redis_connectivity", _ok_redis)
+    monkeypatch.setattr(
+        "app.api.health.get_settings",
+        lambda: SimpleNamespace(
+            APP_ENV="production",
+            MODEL_PROVIDER="gemini",
+            GEMINI_API_KEY="AIzaSySyntheticProdKey1234567890123456",
+            OPENAI_API_KEY=None,
+            QUEUE_REDIS_URL="redis://localhost:6379/0",
+        ),
+    )
+    assert await ready(cast(AsyncSession, session)) == {"status": "ready"}
+    monkeypatch.setattr(
+        "app.api.health.get_settings",
+        lambda: SimpleNamespace(
+            APP_ENV="production",
+            MODEL_PROVIDER="gemini",
+            GEMINI_API_KEY=None,
+            OPENAI_API_KEY=None,
+            QUEUE_REDIS_URL="redis://localhost:6379/0",
+        ),
+    )
+    try:
+        await ready(cast(AsyncSession, session))
+    except AppError as exc:
+        assert exc.code == "READINESS_PROVIDER_NOT_CONFIGURED"
+    else:
+        raise AssertionError("Expected READINESS_PROVIDER_NOT_CONFIGURED when both keys are unset")

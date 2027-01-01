@@ -560,9 +560,10 @@ async def test_warmup_does_not_contaminate_live_metrics_percentiles_prometheus_o
 
         telecom_api.seed_telecom_warmup(force=True)
 
-        assert _prom_sample_value(
-            TELECOM_WARMUP_EVENTS_TOTAL, "telecom_warmup_events_total"
-        ) == prom_before["warmup_total"] + 40
+        assert (
+            _prom_sample_value(TELECOM_WARMUP_EVENTS_TOTAL, "telecom_warmup_events_total")
+            == prom_before["warmup_total"] + 40
+        )
         assert (
             _prom_sample_value(TELECOM_REQUESTS_TOTAL, "telecom_requests_total", verdict="ALLOW")
             == prom_before["allow"]
@@ -615,7 +616,9 @@ async def test_warmup_does_not_contaminate_live_metrics_percentiles_prometheus_o
             )
         summary_with_warmup = tracker.get_summary()
 
-        assert summary_with_warmup["total_requests"] == summary_without_warmup["total_requests"] == 5
+        assert (
+            summary_with_warmup["total_requests"] == summary_without_warmup["total_requests"] == 5
+        )
         assert summary_with_warmup["live_event_count"] == 5
         assert summary_with_warmup["warmup_event_count"] == 40
         assert summary_with_warmup["verdicts"] == summary_without_warmup["verdicts"]

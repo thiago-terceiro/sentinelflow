@@ -15,6 +15,7 @@ export type TelecomFeedItem = {
     velocity_10s: number;
     velocity_60s: number;
     velocity_1h: number;
+    carrier?: string;
   };
   escalated_dispute_id?: string | null;
   escalated_dispute_url?: string | null;

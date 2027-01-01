@@ -413,9 +413,7 @@ async def test_create_audit_correction_redacts_pii_and_preserves_chain() -> None
 
     async with session_factory() as verify_session:
         persisted = (
-            await verify_session.execute(
-                select(AuditRecord).where(AuditRecord.id == correction_id)
-            )
+            await verify_session.execute(select(AuditRecord).where(AuditRecord.id == correction_id))
         ).scalar_one()
         serialized_payload = json.dumps(persisted.payload, ensure_ascii=False)
 
@@ -502,7 +500,11 @@ async def test_create_audit_correction_persisted_payload_scrubs_extended_pii_cat
     cases: list[tuple[str, str, tuple[str, ...]]] = [
         ("Alice Johnson", "Alice Johnson", ("Alice", "Johnson")),
         ("Audit: Alice Johnson", "Audit note: Alice Johnson", ("Alice", "Johnson")),
-        ("alice.johnson@example.test", "Contact alice.johnson@example.test", ("alice.johnson@example.test",)),
+        (
+            "alice.johnson@example.test",
+            "Contact alice.johnson@example.test",
+            ("alice.johnson@example.test",),
+        ),
         ("+1 202 555 0147", "Phone callback +1 202 555 0147", ("202 555 0147",)),
         (
             "123 Example Street, Springfield",
@@ -618,7 +620,9 @@ async def test_create_audit_correction_persisted_payload_scrubs_extended_pii_cat
             ).scalar_one()
             serialized_payload = json.dumps(persisted.payload, ensure_ascii=False)
             for secret in secrets:
-                assert secret not in serialized_payload, f"{secret!r} leaked in {serialized_payload}"
+                assert secret not in serialized_payload, (
+                    f"{secret!r} leaked in {serialized_payload}"
+                )
             assert persisted.payload["redaction_applied"] is True
             assert persisted.row_hash == compute_row_hash(
                 investigation_id=persisted.investigation_id,

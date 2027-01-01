@@ -801,7 +801,9 @@ async def test_mcp_rbac_enforces_roles_and_prevents_reviewer_escalation(
                 algorithm="HS256",
             )
             with monkeypatch.context() as mp:
-                mp.setattr("app.security.get_settings", lambda: _build_prod_auth_settings(jwt_secret))
+                mp.setattr(
+                    "app.security.get_settings", lambda: _build_prod_auth_settings(jwt_secret)
+                )
                 no_role_headers = {"Authorization": f"Bearer {no_role_token}"}
 
                 sse_forbidden = await client.get("/api/v1/mcp/sse", headers=no_role_headers)

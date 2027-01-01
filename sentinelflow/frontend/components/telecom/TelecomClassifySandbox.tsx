@@ -38,6 +38,7 @@ type ClassificationResultCardProps = {
   classificationResult: TelecomFeedItem;
   hasSession: boolean;
   isEscalating: boolean;
+  escalationError?: string | null;
   escalatedDispute: {
     id: string;
     case_code?: string;
@@ -51,6 +52,7 @@ const ClassificationResultCard = memo(
     classificationResult,
     hasSession,
     isEscalating,
+    escalationError,
     escalatedDispute,
     onEscalateResult,
   }: ClassificationResultCardProps) => {
@@ -183,8 +185,8 @@ const ClassificationResultCard = memo(
             }}
           >
             ONNX ML inference returned invalid/unavailable status (
-            {classificationResult.ml_signal_status ?? "invalid"}). Fail-open heuristic and
-            velocity scoring applied without suppressing delivery.
+            {classificationResult.ml_signal_status ?? "invalid"}). Fail-open heuristic and velocity
+            scoring applied without suppressing delivery.
           </div>
         ) : null}
 
@@ -242,7 +244,10 @@ const ClassificationResultCard = memo(
               {classificationResult.velocity.velocity_10s} msgs/10s
             </strong>{" "}
             · <span>{classificationResult.velocity.velocity_60s} msgs/60s</span> ·{" "}
-            <span>Carrier: {classificationResult.carrier}</span>
+            <span>
+              Carrier:{" "}
+              {classificationResult.carrier || classificationResult.velocity?.carrier || "Unknown"}
+            </span>
           </div>
         ) : null}
 
@@ -271,6 +276,23 @@ const ClassificationResultCard = memo(
                 multi-agent dispute investigation.
               </span>
             </div>
+
+            {escalationError ? (
+              <div
+                role="alert"
+                style={{
+                  padding: "10px 14px",
+                  borderRadius: "var(--card-radius, 6px)",
+                  border: "1px solid var(--badge-block-border, #991b1b)",
+                  background: "var(--badge-block-bg, #fee2e2)",
+                  color: "var(--badge-block-color, #7f1d1d)",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                {escalationError}
+              </div>
+            ) : null}
 
             {escalatedDispute ? (
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -368,6 +390,7 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
   const [classificationResult, setClassificationResult] = useState<TelecomFeedItem | null>(null);
   const [autoEscalate, setAutoEscalate] = useState<boolean>(false);
   const [isEscalating, setIsEscalating] = useState<boolean>(false);
+  const [escalationError, setEscalationError] = useState<string | null>(null);
   const [escalatedDispute, setEscalatedDispute] = useState<{
     id: string;
     case_code?: string;
@@ -384,6 +407,7 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
     setTestMessage(preset.message);
     setClassificationResult(null);
     setEscalatedDispute(null);
+    setEscalationError(null);
   };
 
   const handleClassify = async (e?: React.FormEvent) => {
@@ -396,22 +420,33 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
     isClassifyingRef.current = true;
     setIsClassifying(true);
     setClassificationError(null);
+    setEscalationError(null);
+    const submittedSender = testSender;
+    const submittedRecipient = testRecipient;
+    const submittedMessage = testMessage;
+    const submittedCarrier = testCarrier;
     try {
       const res = await fetch("/app-api/telecom/classify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sender: testSender,
-          recipient: testRecipient,
-          message: testMessage,
-          carrier: testCarrier,
+          sender: submittedSender,
+          recipient: submittedRecipient,
+          message: submittedMessage,
+          carrier: submittedCarrier,
           escalate: autoEscalate,
         }),
       });
 
       if (res.ok) {
         const data = (await res.json()) as TelecomFeedItem;
-        setClassificationResult(data);
+        setClassificationResult({
+          ...data,
+          sender: data.sender || submittedSender,
+          recipient: data.recipient || submittedRecipient,
+          message: data.message || submittedMessage,
+          carrier: data.carrier || data.velocity?.carrier || submittedCarrier,
+        });
         if (data.escalated_dispute_id) {
           setEscalatedDispute({
             id: data.escalated_dispute_id,
@@ -445,15 +480,17 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
       return;
     }
     setIsEscalating(true);
+    setEscalationError(null);
     try {
       const res = await fetch("/app-api/telecom/escalate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sender: classificationResult.sender,
-          recipient: classificationResult.recipient,
-          message: classificationResult.message,
-          carrier: classificationResult.carrier,
+          sender: classificationResult.sender || testSender,
+          recipient: classificationResult.recipient || testRecipient,
+          message: classificationResult.message || testMessage,
+          carrier:
+            classificationResult.carrier || classificationResult.velocity?.carrier || testCarrier,
           verdict: classificationResult.verdict,
           fraud_score: classificationResult.fraud_score,
           signals: classificationResult.signals,
@@ -474,8 +511,22 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
           url: `${data.dispute_url}?from=pulse`,
         });
         invalidateDisputesCache();
+      } else {
+        let errorMessage = `Escalation failed with HTTP ${res.status}.`;
+        try {
+          const errorPayload = (await res.json()) as { error?: { message?: string } } | null;
+          if (errorPayload?.error?.message) {
+            errorMessage = errorPayload.error.message;
+          }
+        } catch {
+          // Ignore non-JSON error responses
+        }
+        setEscalationError(errorMessage);
       }
     } catch (err) {
+      setEscalationError(
+        err instanceof Error ? err.message : "Manual escalation failed. Please try again."
+      );
       console.error("Manual escalation failed", err);
     } finally {
       setIsEscalating(false);
@@ -756,6 +807,7 @@ export const TelecomClassifySandbox = memo(({ presets, onClassificationSuccess }
           classificationResult={classificationResult}
           hasSession={hasSession}
           isEscalating={isEscalating}
+          escalationError={escalationError}
           escalatedDispute={escalatedDispute}
           onEscalateResult={handleEscalateResult}
         />

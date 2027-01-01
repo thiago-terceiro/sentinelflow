@@ -640,7 +640,9 @@ async def test_tuning_export_preference_pair_semantics_and_ordering(
     sft_by_inv = {s.investigation_id: s for s in sft_samples}
     assert inv_confirmed.id in sft_by_inv
     assert sft_by_inv[inv_confirmed.id].rejected is None
-    assert sft_by_inv[inv_confirmed.id].metadata["preference_source"] == "reviewer_confirmed_synthesis"
+    assert (
+        sft_by_inv[inv_confirmed.id].metadata["preference_source"] == "reviewer_confirmed_synthesis"
+    )
     assert inv_guided.id in sft_by_inv
     assert sft_by_inv[inv_guided.id].rejected is None
     assert sft_by_inv[inv_guided.id].metadata["preference_source"] == "reviewer_guided_synthesis"
@@ -661,7 +663,11 @@ async def test_tuning_export_rejects_incomplete_ambiguous_or_corrupted_records(
         status="awaiting_approval",
         events=[
             ("agent", "investigation.synthesis", {"recommendation": "approve", "confidence": 0.90}),
-            ("reviewer", "investigation.approval_recorded", {"decision": "deny", "comment": "Override"}),
+            (
+                "reviewer",
+                "investigation.approval_recorded",
+                {"decision": "deny", "comment": "Override"},
+            ),
         ],
     )
 
@@ -687,7 +693,11 @@ async def test_tuning_export_rejects_incomplete_ambiguous_or_corrupted_records(
         test_session,
         events=[
             ("agent", "investigation.tool_executed", {"tool": "tx_lookup"}),
-            ("reviewer", "investigation.approval_recorded", {"decision": "deny", "comment": "Deny"}),
+            (
+                "reviewer",
+                "investigation.approval_recorded",
+                {"decision": "deny", "comment": "Deny"},
+            ),
         ],
     )
     test_session.add(
@@ -761,7 +771,11 @@ async def test_tuning_export_rejects_incomplete_ambiguous_or_corrupted_records(
         test_session,
         events=[
             ("agent", "investigation.synthesis", {"recommendation": "approve", "confidence": 0.89}),
-            ("reviewer", "investigation.approval_decision", {"decision": "deny", "comment": "Legacy"}),
+            (
+                "reviewer",
+                "investigation.approval_decision",
+                {"decision": "deny", "comment": "Legacy"},
+            ),
             (
                 "auditor",
                 "investigation.correction_recorded",

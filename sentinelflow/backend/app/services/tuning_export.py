@@ -48,9 +48,9 @@ def _sanitize_metadata_value(value: Any, name_tokens: set[str]) -> Any:
         return [_sanitize_metadata_value(item, name_tokens) for item in value]
     if isinstance(value, dict):
         return {
-            (
-                _sanitize_str(k, name_tokens) if isinstance(k, str) else k
-            ): _sanitize_metadata_value(v, name_tokens)
+            (_sanitize_str(k, name_tokens) if isinstance(k, str) else k): _sanitize_metadata_value(
+                v, name_tokens
+            )
             for k, v in value.items()
         }
     return value
@@ -168,9 +168,7 @@ def _parse_approval(record: AuditRecord) -> _ParsedApproval | None:
     comment = raw_comment.strip() if isinstance(raw_comment, str) else ""
     raw_guidance = record.payload.get("guidance")
     guidance = (
-        raw_guidance.strip()
-        if isinstance(raw_guidance, str) and raw_guidance.strip()
-        else None
+        raw_guidance.strip() if isinstance(raw_guidance, str) and raw_guidance.strip() else None
     )
     return _ParsedApproval(
         record=record,
@@ -372,9 +370,7 @@ def _build_preference_pair(
         model_confidence = target_synth.confidence
         source_event_ids = [target_synth.record.id, correction.record.id]
     else:
-        decisive_approvals = [
-            a for a in approvals if a.decision in _DECISIVE_APPROVAL_DECISIONS
-        ]
+        decisive_approvals = [a for a in approvals if a.decision in _DECISIVE_APPROVAL_DECISIONS]
         if decisive_approvals:
             approval = decisive_approvals[-1]
             target_synth = _latest_synth_before(syntheses, approval.record.sequence_no)

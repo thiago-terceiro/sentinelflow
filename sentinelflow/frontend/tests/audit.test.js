@@ -98,7 +98,10 @@ test("extractAuditLlmTelemetry maps *_redacted fields and heuristic execution mo
   assert.equal(telemetry.hasTelemetry, true);
   assert.equal(telemetry.executionMode, "heuristic_fallback");
   assert.equal(telemetry.modelLabel, "Deterministic Heuristic");
-  assert.equal(telemetry.promptText, "<untrusted_dispute_context>[REDACTED_EMAIL]</untrusted_dispute_context>");
+  assert.equal(
+    telemetry.promptText,
+    "<untrusted_dispute_context>[REDACTED_EMAIL]</untrusted_dispute_context>"
+  );
   assert.equal(telemetry.outputText, '{"summary":"evaluated"}');
   assert.equal(telemetry.reasoningText, "Assessed 4 evidence records.");
   assert.equal(telemetry.fallbackReason, null);

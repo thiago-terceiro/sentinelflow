@@ -330,7 +330,9 @@ def test_telemetry_operator_status_sanitizes_endpoint_credentials_and_errors(
 
     class _FailingTracerProvider:
         def start_as_current_span(self, *_args: object, **_kwargs: object) -> Any:
-            raise RuntimeError("OTLP push failed to postgres://u:p@db.test with sk-proj-ProbeKey1234567890ab")
+            raise RuntimeError(
+                "OTLP push failed to postgres://u:p@db.test with sk-proj-ProbeKey1234567890ab"
+            )
 
     monkeypatch.setattr("app.telemetry.trace.get_tracer", lambda _name: _FailingTracerProvider())
 
@@ -386,12 +388,16 @@ async def test_external_ai_gateway_agents_and_error_boundary_enforce_redaction(
         def __init__(self, **_kwargs: object) -> None:
             pass
 
-        def with_structured_output(self, _schema: object, **_kwargs: object) -> _CapturingStructured:
+        def with_structured_output(
+            self, _schema: object, **_kwargs: object
+        ) -> _CapturingStructured:
             return _CapturingStructured()
 
     secret_api_key = "sk-proj-GatewaySecret99887766554433"
     monkeypatch.setattr(model_gateway, "ChatOpenAI", _FakeChat)
-    gw_settings = Settings(OPENAI_API_KEY=secret_api_key, MODEL_NAME="gpt-4.1-mini", MODEL_MAX_RETRIES=0)
+    gw_settings = Settings(
+        OPENAI_API_KEY=secret_api_key, MODEL_NAME="gpt-4.1-mini", MODEL_MAX_RETRIES=0
+    )
     gateway = ModelGateway(gw_settings)
     investigator = InvestigatorAgent(gateway=gateway)
     synthesizer = SynthesizerAgent(gateway=gateway)
@@ -588,7 +594,9 @@ async def test_persistence_dispute_audit_job_queue_and_telecom_boundaries(
         )
 
         dispute_row = (
-            await session.execute(select(DisputeRecord).where(DisputeRecord.id == created_dispute.id))
+            await session.execute(
+                select(DisputeRecord).where(DisputeRecord.id == created_dispute.id)
+            )
         ).scalar_one()
         dispute_json = json.dumps(
             {
@@ -653,8 +661,14 @@ async def test_persistence_dispute_audit_job_queue_and_telecom_boundaries(
 
         # Inspect persisted rows and encrypted artifact ciphertext directly
         persisted_rows = (
-            await session.execute(select(AuditRecord).where(AuditRecord.investigation_id == inv.id))
-        ).scalars().all()
+            (
+                await session.execute(
+                    select(AuditRecord).where(AuditRecord.investigation_id == inv.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
         all_audit_json = json.dumps([r.payload for r in persisted_rows])
         for forbidden in (
             "Alice Johnson",
@@ -671,12 +685,16 @@ async def test_persistence_dispute_audit_job_queue_and_telecom_boundaries(
 
         artifact_row = (
             await session.execute(
-                select(AuditArtifactRecord).where(AuditArtifactRecord.audit_record_id == synth_row.id)
+                select(AuditArtifactRecord).where(
+                    AuditArtifactRecord.audit_record_id == synth_row.id
+                )
             )
         ).scalar_one()
-        decrypted_artifact = Fernet(fernet_key.encode("utf-8")).decrypt(
-            artifact_row.ciphertext.encode("utf-8")
-        ).decode("utf-8")
+        decrypted_artifact = (
+            Fernet(fernet_key.encode("utf-8"))
+            .decrypt(artifact_row.ciphertext.encode("utf-8"))
+            .decode("utf-8")
+        )
         assert "raw-artifact-bearer-secret-999" not in decrypted_artifact
         assert "ArtifactPassword88" not in decrypted_artifact
         assert approval_row.id is not None
@@ -715,7 +733,9 @@ async def test_persistence_dispute_audit_job_queue_and_telecom_boundaries(
             enqueued.append({"job_name": job_name, "payload": payload, "job_id": _job_id})
             return SimpleNamespace(job_id=_job_id)
 
-    monkeypatch.setattr("app.services.investigations.get_redis_pool", lambda: _async_val(_StubPool()))
+    monkeypatch.setattr(
+        "app.services.investigations.get_redis_pool", lambda: _async_val(_StubPool())
+    )
     ok = await schedule_resume(
         "inv_queue_1",
         {
@@ -762,50 +782,173 @@ class CorpusCase:
 
 SYNTHETIC_EVAL_CORPUS: tuple[CorpusCase, ...] = (
     # --- Secrets (8) ---
-    CorpusCase("POS-SEC-01", "secrets", "OPENAI_API_KEY=sk-proj-SyntheticKey1234567890abcd", ("sk-proj-SyntheticKey1234567890abcd",)),
-    CorpusCase("POS-SEC-02", "secrets", "Header Authorization: Bearer synthetic-jwt-bearer-998877", ("synthetic-jwt-bearer-998877",)),
-    CorpusCase("POS-SEC-03", "secrets", "DB postgresql://app_user:Sup3rSecret99@db.local:5432/sf", ("app_user:Sup3rSecret99",)),
-    CorpusCase("POS-SEC-04", "secrets", "Cookie: sid=session_secret_abc12345; HttpOnly", ("session_secret_abc12345",)),
-    CorpusCase("POS-SEC-05", "secrets", "client_secret: \"my-oauth-secret-value-42\"", ("my-oauth-secret-value-42",)),
-    CorpusCase("POS-SEC-06", "secrets", "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQTestSecretBlock\n-----END RSA PRIVATE KEY-----", ("MIIEpAIBAAKCAQTestSecretBlock",)),
-    CorpusCase("POS-SEC-07", "secrets", "Token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SigTestValue99", ("SigTestValue99",)),
-    CorpusCase("POS-SEC-08", "secrets", "Slack bot xoxb-111222333444-synthTokenAbc", ("xoxb-111222333444-synthTokenAbc",)),
+    CorpusCase(
+        "POS-SEC-01",
+        "secrets",
+        "OPENAI_API_KEY=sk-proj-SyntheticKey1234567890abcd",
+        ("sk-proj-SyntheticKey1234567890abcd",),
+    ),
+    CorpusCase(
+        "POS-SEC-02",
+        "secrets",
+        "Header Authorization: Bearer synthetic-jwt-bearer-998877",
+        ("synthetic-jwt-bearer-998877",),
+    ),
+    CorpusCase(
+        "POS-SEC-03",
+        "secrets",
+        "DB postgresql://app_user:Sup3rSecret99@db.local:5432/sf",
+        ("app_user:Sup3rSecret99",),
+    ),
+    CorpusCase(
+        "POS-SEC-04",
+        "secrets",
+        "Cookie: sid=session_secret_abc12345; HttpOnly",
+        ("session_secret_abc12345",),
+    ),
+    CorpusCase(
+        "POS-SEC-05",
+        "secrets",
+        'client_secret: "my-oauth-secret-value-42"',
+        ("my-oauth-secret-value-42",),
+    ),
+    CorpusCase(
+        "POS-SEC-06",
+        "secrets",
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQTestSecretBlock\n-----END RSA PRIVATE KEY-----",
+        ("MIIEpAIBAAKCAQTestSecretBlock",),
+    ),
+    CorpusCase(
+        "POS-SEC-07",
+        "secrets",
+        "Token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.SigTestValue99",
+        ("SigTestValue99",),
+    ),
+    CorpusCase(
+        "POS-SEC-08",
+        "secrets",
+        "Slack bot xoxb-111222333444-synthTokenAbc",
+        ("xoxb-111222333444-synthTokenAbc",),
+    ),
     # --- Direct identifiers (11, including intentional hard cases) ---
-    CorpusCase("POS-DIR-01", "direct_identifiers", "Cardholder Alice Johnson filed dispute", ("Alice Johnson",)),
-    CorpusCase("POS-DIR-02", "direct_identifiers", "Alice Johnson; disputed charge", ("Alice Johnson",)),
+    CorpusCase(
+        "POS-DIR-01",
+        "direct_identifiers",
+        "Cardholder Alice Johnson filed dispute",
+        ("Alice Johnson",),
+    ),
+    CorpusCase(
+        "POS-DIR-02", "direct_identifiers", "Alice Johnson; disputed charge", ("Alice Johnson",)
+    ),
     CorpusCase("POS-DIR-03", "direct_identifiers", "Review note: Bob Smith", ("Bob Smith",)),
-    CorpusCase("POS-DIR-04", "direct_identifiers", "Spoke with José García and Carol White yesterday", ("José García", "Carol White")),
-    CorpusCase("POS-DIR-05", "direct_identifiers", "Customer name: maria lopez confirmed receipt", ("maria lopez",)),
-    CorpusCase("POS-DIR-06", "direct_identifiers", "Email alert: priya.nair@example.test", ("priya.nair@example.test",)),
-    CorpusCase("POS-DIR-07", "direct_identifiers", "Callback phone: +1 (312) 555-0188", ("312", "555-0188")),
+    CorpusCase(
+        "POS-DIR-04",
+        "direct_identifiers",
+        "Spoke with José García and Carol White yesterday",
+        ("José García", "Carol White"),
+    ),
+    CorpusCase(
+        "POS-DIR-05",
+        "direct_identifiers",
+        "Customer name: maria lopez confirmed receipt",
+        ("maria lopez",),
+    ),
+    CorpusCase(
+        "POS-DIR-06",
+        "direct_identifiers",
+        "Email alert: priya.nair@example.test",
+        ("priya.nair@example.test",),
+    ),
+    CorpusCase(
+        "POS-DIR-07", "direct_identifiers", "Callback phone: +1 (312) 555-0188", ("312", "555-0188")
+    ),
     CorpusCase("POS-DIR-08", "direct_identifiers", "Reachable at +44 20 7946 0912", ("7946 0912",)),
-    CorpusCase("POS-DIR-09", "direct_identifiers", "Mobile\u00a0+1\u00a0202\u00a0555\u00a00133", ("555", "0133")),
+    CorpusCase(
+        "POS-DIR-09",
+        "direct_identifiers",
+        "Mobile\u00a0+1\u00a0202\u00a0555\u00a00133",
+        ("555", "0133"),
+    ),
     # Intentional unsupported direct-ID edge cases for honest recall measurement:
-    CorpusCase("POS-DIR-10-UNSUP", "direct_identifiers", "audit memo mentions carlos mendoza without label", ("carlos mendoza",)),
-    CorpusCase("POS-DIR-11-UNSUP", "direct_identifiers", "Customer: Cher reported shipping issue", ("Cher",)),
+    CorpusCase(
+        "POS-DIR-10-UNSUP",
+        "direct_identifiers",
+        "audit memo mentions carlos mendoza without label",
+        ("carlos mendoza",),
+    ),
+    CorpusCase(
+        "POS-DIR-11-UNSUP",
+        "direct_identifiers",
+        "Customer: Cher reported shipping issue",
+        ("Cher",),
+    ),
     # --- Physical location (9, including intentional hard case) ---
-    CorpusCase("POS-LOC-01", "physical_location", "123 Example Street, Springfield, CA 90210", ("123 Example Street", "Springfield", "90210")),
-    CorpusCase("POS-LOC-02", "physical_location", "Mailed to 123 Example Street, Springfield", ("123 Example Street", "Springfield")),
-    CorpusCase("POS-LOC-03", "physical_location", "Deliveries go to 742 Oak Avenue, Apt 5B, Austin 78701", ("742 Oak Avenue", "Austin", "78701")),
+    CorpusCase(
+        "POS-LOC-01",
+        "physical_location",
+        "123 Example Street, Springfield, CA 90210",
+        ("123 Example Street", "Springfield", "90210"),
+    ),
+    CorpusCase(
+        "POS-LOC-02",
+        "physical_location",
+        "Mailed to 123 Example Street, Springfield",
+        ("123 Example Street", "Springfield"),
+    ),
+    CorpusCase(
+        "POS-LOC-03",
+        "physical_location",
+        "Deliveries go to 742 Oak Avenue, Apt 5B, Austin 78701",
+        ("742 Oak Avenue", "Austin", "78701"),
+    ),
     CorpusCase("POS-LOC-04", "physical_location", "P.O. Box 4412", ("P.O. Box 4412",)),
     CorpusCase("POS-LOC-05", "physical_location", "ZIP: 90210 mismatch flagged", ("90210",)),
     CorpusCase("POS-LOC-06", "physical_location", "Postcode: SW1A 2AA", ("SW1A 2AA",)),
-    CorpusCase("POS-LOC-07", "physical_location", "Located at Rue de Rivoli, 75 in Paris", ("Rue de Rivoli, 75",)),
+    CorpusCase(
+        "POS-LOC-07",
+        "physical_location",
+        "Located at Rue de Rivoli, 75 in Paris",
+        ("Rue de Rivoli, 75",),
+    ),
     CorpusCase("POS-LOC-08", "physical_location", "90210", ("90210",)),
-    CorpusCase("POS-LOC-09-UNSUP", "physical_location", "Billing mismatch detected near area 90210", ("90210",)),
+    CorpusCase(
+        "POS-LOC-09-UNSUP",
+        "physical_location",
+        "Billing mismatch detected near area 90210",
+        ("90210",),
+    ),
     # --- Government identifiers (4) ---
     CorpusCase("POS-GOV-01", "government_ids", "SSN 123-45-6789 on application", ("123-45-6789",)),
     CorpusCase("POS-GOV-02", "government_ids", "Tax ID: 987654321 verified", ("987654321",)),
     CorpusCase("POS-GOV-03", "government_ids", "National ID: AB123456C submitted", ("AB123456C",)),
     CorpusCase("POS-GOV-04", "government_ids", "SSN 123\u00a045\u00a06789 spaced", ("6789",)),
     # --- Financial identifiers (8) ---
-    CorpusCase("POS-FIN-01", "financial_identifiers", "Card 4111-1111-1111-1111 charged", ("4111-1111-1111-1111",)),
-    CorpusCase("POS-FIN-02", "financial_identifiers", "Card 4111111111111111 used twice", ("4111111111111111",)),
-    CorpusCase("POS-FIN-03", "financial_identifiers", "Dot format 4111.1111.1111.1111", ("4111.1111.1111.1111",)),
+    CorpusCase(
+        "POS-FIN-01",
+        "financial_identifiers",
+        "Card 4111-1111-1111-1111 charged",
+        ("4111-1111-1111-1111",),
+    ),
+    CorpusCase(
+        "POS-FIN-02",
+        "financial_identifiers",
+        "Card 4111111111111111 used twice",
+        ("4111111111111111",),
+    ),
+    CorpusCase(
+        "POS-FIN-03",
+        "financial_identifiers",
+        "Dot format 4111.1111.1111.1111",
+        ("4111.1111.1111.1111",),
+    ),
     CorpusCase("POS-FIN-04", "financial_identifiers", "Masked card **** **** **** 1234", ("1234",)),
     CorpusCase("POS-FIN-05", "financial_identifiers", "Card ending in **1234", ("1234",)),
-    CorpusCase("POS-FIN-06", "financial_identifiers", "IBAN DE89 3704 0044 0532 0130 00", ("0130 00",)),
-    CorpusCase("POS-FIN-07", "financial_identifiers", "Account number: 123456789012", ("123456789012",)),
+    CorpusCase(
+        "POS-FIN-06", "financial_identifiers", "IBAN DE89 3704 0044 0532 0130 00", ("0130 00",)
+    ),
+    CorpusCase(
+        "POS-FIN-07", "financial_identifiers", "Account number: 123456789012", ("123456789012",)
+    ),
     CorpusCase("POS-FIN-08", "financial_identifiers", "Routing number: 021000021", ("021000021",)),
     # --- Personal dates (4) ---
     CorpusCase("POS-DOB-01", "personal_dates", "DOB: 04/12/1985", ("04/12/1985",)),
@@ -813,26 +956,126 @@ SYNTHETIC_EVAL_CORPUS: tuple[CorpusCase, ...] = (
     CorpusCase("POS-DOB-03", "personal_dates", "Birth date: 12 Apr 1985", ("12 Apr 1985",)),
     CorpusCase("POS-DOB-04", "personal_dates", "Born 1985-04-12 verified", ("1985-04-12",)),
     # --- Hard Negatives / Legitimate Fraud & Operational Text (20) ---
-    CorpusCase("NEG-01", "hard_negatives", "American Express chargeback dispute for $410.50 USD.", expected_preserved=True),
-    CorpusCase("NEG-02", "hard_negatives", "Delta Airlines ticket REF-8821 exceeded $2,500 threshold.", expected_preserved=True),
-    CorpusCase("NEG-03", "hard_negatives", "Northstar Electronics flagged under VELOCITY:BURST_10S.", expected_preserved=True),
-    CorpusCase("NEG-04", "hard_negatives", "Acme Corp merchant_risk=0.61 chargeback_rate=0.08.", expected_preserved=True),
-    CorpusCase("NEG-05", "hard_negatives", "Merchant portal confirmed subscription cancellation prior to renewal.", expected_preserved=True),
-    CorpusCase("NEG-06", "hard_negatives", "Error 50012 resolved after HTTP 429 retry backoff.", expected_preserved=True),
-    CorpusCase("NEG-07", "hard_negatives", "Disputed amount $4,899.00 on transaction txn_sf_10001.", expected_preserved=True),
-    CorpusCase("NEG-08", "hard_negatives", "Device IP velocity 14 across 6,800km distance with OTP bypass.", expected_preserved=True),
-    CorpusCase("NEG-09", "hard_negatives", "Compliance rule CN-001 requires manual human review.", expected_preserved=True),
-    CorpusCase("NEG-10", "hard_negatives", "Account has an 8-year tenure with zero prior fraud alerts.", expected_preserved=True),
-    CorpusCase("NEG-11", "hard_negatives", "Recommendation: DENY | Confidence Score: 0.94", expected_preserved=True),
-    CorpusCase("NEG-12", "hard_negatives", "Investigation SF-10001 executed in March 2026.", expected_preserved=True),
-    CorpusCase("NEG-13", "hard_negatives", "ONNX Runtime latency 0.032ms under OpenTelemetry trace exporter.", expected_preserved=True),
-    CorpusCase("NEG-14", "hard_negatives", "Prompt template version 2026-09-02 passed grounding checks.", expected_preserved=True),
-    CorpusCase("NEG-15", "hard_negatives", "Horizon Cloud Services SLA threshold triggered at 15.0ms.", expected_preserved=True),
-    CorpusCase("NEG-16", "hard_negatives", "Merchant category code MCC 5411 validated at checkout.", expected_preserved=True),
-    CorpusCase("NEG-17", "hard_negatives", "3DS challenge succeeded with AVS match status.", expected_preserved=True),
-    CorpusCase("NEG-18", "hard_negatives", "Uvicorn worker drained 12 background tasks in 40ms.", expected_preserved=True),
-    CorpusCase("NEG-19", "hard_negatives", "SentinelFlow ledger verified 16 contiguous SHA-256 hashes.", expected_preserved=True),
-    CorpusCase("NEG-20", "hard_negatives", "Order #9921 for $129.99 USD shipped via verified carrier.", expected_preserved=True),
+    CorpusCase(
+        "NEG-01",
+        "hard_negatives",
+        "American Express chargeback dispute for $410.50 USD.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-02",
+        "hard_negatives",
+        "Delta Airlines ticket REF-8821 exceeded $2,500 threshold.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-03",
+        "hard_negatives",
+        "Northstar Electronics flagged under VELOCITY:BURST_10S.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-04",
+        "hard_negatives",
+        "Acme Corp merchant_risk=0.61 chargeback_rate=0.08.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-05",
+        "hard_negatives",
+        "Merchant portal confirmed subscription cancellation prior to renewal.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-06",
+        "hard_negatives",
+        "Error 50012 resolved after HTTP 429 retry backoff.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-07",
+        "hard_negatives",
+        "Disputed amount $4,899.00 on transaction txn_sf_10001.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-08",
+        "hard_negatives",
+        "Device IP velocity 14 across 6,800km distance with OTP bypass.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-09",
+        "hard_negatives",
+        "Compliance rule CN-001 requires manual human review.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-10",
+        "hard_negatives",
+        "Account has an 8-year tenure with zero prior fraud alerts.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-11",
+        "hard_negatives",
+        "Recommendation: DENY | Confidence Score: 0.94",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-12",
+        "hard_negatives",
+        "Investigation SF-10001 executed in March 2026.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-13",
+        "hard_negatives",
+        "ONNX Runtime latency 0.032ms under OpenTelemetry trace exporter.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-14",
+        "hard_negatives",
+        "Prompt template version 2026-09-02 passed grounding checks.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-15",
+        "hard_negatives",
+        "Horizon Cloud Services SLA threshold triggered at 15.0ms.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-16",
+        "hard_negatives",
+        "Merchant category code MCC 5411 validated at checkout.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-17",
+        "hard_negatives",
+        "3DS challenge succeeded with AVS match status.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-18",
+        "hard_negatives",
+        "Uvicorn worker drained 12 background tasks in 40ms.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-19",
+        "hard_negatives",
+        "SentinelFlow ledger verified 16 contiguous SHA-256 hashes.",
+        expected_preserved=True,
+    ),
+    CorpusCase(
+        "NEG-20",
+        "hard_negatives",
+        "Order #9921 for $129.99 USD shipped via verified carrier.",
+        expected_preserved=True,
+    ),
 )
 
 
@@ -889,7 +1132,9 @@ def evaluate_synthetic_corpus() -> dict[str, Any]:
 
 def test_synthetic_corpus_precision_and_recall_bounds() -> None:
     report = evaluate_synthetic_corpus()
-    assert report["false_positives"] == 0, f"Unexpected false positives: {report['false_positive_cases']}"
+    assert report["false_positives"] == 0, (
+        f"Unexpected false positives: {report['false_positive_cases']}"
+    )
     assert report["precision"] == 1.0
     assert report["recall"] >= 0.90
     assert report["total_cases"] == 64

@@ -7,6 +7,7 @@ import {
   TEST_USER_COOKIE_NAME,
   cookieSecureFlag,
   findTestAuthUser,
+  resolveRequestOrigin,
   sanitizeReturnPath,
 } from "../../../../lib/testAuth.ts";
 
@@ -15,7 +16,8 @@ const redirectToLogin = (
   errorCode: string,
   returnTo: string
 ): NextResponse => {
-  const destination = new URL("/login", request.nextUrl.origin);
+  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const destination = new URL("/login", origin);
   destination.searchParams.set("error", errorCode);
   destination.searchParams.set("returnTo", returnTo);
   return NextResponse.redirect(destination);
@@ -23,7 +25,8 @@ const redirectToLogin = (
 
 export const GET = async (request: NextRequest): Promise<NextResponse> => {
   const returnTo = sanitizeReturnPath(request.nextUrl.searchParams.get("returnTo"));
-  const destination = new URL("/login", request.nextUrl.origin);
+  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const destination = new URL("/login", origin);
   destination.searchParams.set("returnTo", returnTo);
   return NextResponse.redirect(destination);
 };
@@ -44,9 +47,10 @@ export const POST = async (request: NextRequest): Promise<NextResponse> => {
     return redirectToLogin(request, "invalid_credentials", returnTo);
   }
 
-  const destination = new URL(returnTo, request.nextUrl.origin);
+  const origin = resolveRequestOrigin(request.headers, request.nextUrl.origin);
+  const destination = new URL(returnTo, origin);
   const response = NextResponse.redirect(destination);
-  const secure = cookieSecureFlag(request.nextUrl.protocol);
+  const secure = cookieSecureFlag(new URL(origin).protocol);
 
   response.cookies.set(ACCESS_TOKEN_COOKIE_NAME, user.token, {
     httpOnly: true,

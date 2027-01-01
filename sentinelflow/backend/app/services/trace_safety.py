@@ -91,10 +91,35 @@ _HAS_SECRET_FAST_RE: re.Pattern[str] = re.compile(
     r"eyJ|-----BEGIN|://|(?:bearer|basic)\s+|[:=]",
     re.IGNORECASE,
 )
-_PEM_PRIVATE_KEY_RE: re.Pattern[str] = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-    re.DOTALL,
+_PEM_PRIVATE_KEY_BEGIN_RE: re.Pattern[str] = re.compile(
+    r"-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----"
 )
+
+
+def _redact_pem_private_keys(value: str) -> str:
+    if "-----BEGIN" not in value:
+        return value
+    parts: list[str] = []
+    pos = 0
+    for match in _PEM_PRIVATE_KEY_BEGIN_RE.finditer(value):
+        if match.start() < pos:
+            continue
+        end_marker = value.find("-----END ", match.end())
+        if end_marker == -1:
+            break
+        closing_dashes = value.find("-----", end_marker + 9)
+        if closing_dashes == -1:
+            break
+        block_end = closing_dashes + 5
+        parts.append(value[pos : match.start()])
+        parts.append("[REDACTED_PRIVATE_KEY]")
+        pos = block_end
+    if pos == 0:
+        return value
+    parts.append(value[pos:])
+    return "".join(parts)
+
+
 _CREDENTIALED_URL_RE: re.Pattern[str] = re.compile(
     r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/@:]+:[^\s/@]*|:[^\s/@]+)@"
 )
@@ -331,7 +356,7 @@ def redact_secrets(value: str) -> tuple[str, bool]:
 
     if _HAS_SECRET_FAST_RE.search(redacted):
         if "-----BEGIN" in redacted:
-            updated = _PEM_PRIVATE_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", redacted)
+            updated = _redact_pem_private_keys(redacted)
             if updated != redacted:
                 changed = True
                 redacted = updated
@@ -876,80 +901,84 @@ _PO_BOX_RE = re.compile(r"\bP\.?\s*O\.?\s*Box\s+#?\d+\b", re.IGNORECASE)
 
 _STREET_ADDRESS_RE = re.compile(
     r"\b\d{1,6}(?:-[A-Za-z0-9]{1,5})?"
-    r"(?:\s+(?:[A-Z][A-Za-z'.-]{0,24}|\d+(?:st|nd|rd|th)|[NSEW]\.?)){1,4}"
-    r"\s+(?i:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?"
+    r"(?:[ \t]{1,3}(?:[A-Z][A-Za-z'.-]{0,24}|\d+(?:st|nd|rd|th)|[NSEW]\.?)){1,4}"
+    r"[ \t]{1,3}(?i:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?"
     r"|Court|Ct\.?|Way|Parkway|Pkwy\.?|Terrace|Ter\.?|Place|Pl\.?|Circle|Cir\.?|Trail|Trl\.?|Highway|Hwy\.?)\b"
-    r"(?:,?\s+(?:(?i:Apt|Apartment|Suite|Ste|Unit)\.?|#)\s*[A-Za-z0-9-]+)?"
-    r"(?:,\s*[A-Z][A-Za-z.-]{1,20}(?:\s+[A-Z][A-Za-z.-]{1,20}){0,2}(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?)?"
+    r"(?:,?[ \t]{1,3}(?:(?i:Apt|Apartment|Suite|Ste|Unit)\.?|#)[ \t]{0,3}[A-Za-z0-9-]+)?"
+    r"(?:,[ \t]{1,3}[A-Z][A-Za-z.-]{1,20}(?:[ \t]{1,3}[A-Z][A-Za-z.-]{1,20}){0,2}"
+    r"(?:,[ \t]{1,3}[A-Z]{2})?(?:[ \t]{1,3}\d{5}(?:-\d{4})?)?)?"
 )
 
 _CITY_STATE_ZIP_RE = re.compile(
-    r"\b[A-Z][A-Za-z.-]{1,20}(?:\s+[A-Z][A-Za-z.-]{1,20}){0,2},\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
+    r"\b[A-Z][A-Za-z.-]{1,20}(?:[ \t]{1,3}[A-Z][A-Za-z.-]{1,20}){0,2}"
+    r",[ \t]{1,3}[A-Z]{2}[ \t]{1,3}\d{5}(?:-\d{4})?\b"
 )
 
 _LABELED_ADDRESS_RE = re.compile(
-    r"(?i)\b((?:billing|shipping|mailing|home|street|residential|delivery)\s+address|address)"
-    r"(\s*[:=]\s*)([^\r\n;]+?)(?=(?:\.\s+[A-Z]|\r|\n|;|$))"
+    r"(?i)\b((?:billing|shipping|mailing|home|street|residential|delivery)"
+    r"[ \t]{1,3}address|address)"
+    r"([ \t]{0,2}[:=][ \t]{0,2})([^\r\n;]{1,200}?)(?=(?:\.[ \t]{1,3}[A-Z]|\r|\n|;|$))"
 )
 
 _LABELED_POSTAL_CODE_RE = re.compile(
-    r"(?i)\b((?:zip|postal)(?:\s+code)?|postcode)\b(\s*[:=#-]?\s*)"
-    r"(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d|[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2})\b"
+    r"(?i)\b((?:zip|postal)(?:[ \t]{1,3}code)?|postcode)\b([ \t]{0,2}[:=#-][ \t]{0,2}|[ \t]{1,3})"
+    r"(\d{5}(?:-\d{4})?|[A-Z]\d[A-Z][ \t]?\d[A-Z]\d|[A-Z]{1,2}\d[A-Z\d]?[ \t]?\d[A-Z]{2})\b"
 )
-_STANDALONE_POSTAL_CODE_RE = re.compile(r"^\s*\d{5}(?:-\d{4})?\s*$")
+_STANDALONE_POSTAL_CODE_RE = re.compile(r"^[ \t]{0,16}\d{5}(?:-\d{4})?[ \t]{0,16}$")
 _INTL_STREET_ADDRESS_RE = re.compile(
-    r"(?i)\b(?:rue|avenida|av\.?|rua|calle|via|stra(?:ss|ß)e)\s+"
-    r"(?:de\s+|da\s+|do\s+|del\s+)?[A-ZÀ-Þ][A-Za-zÀ-ÿ'. -]{2,40},?\s*(?:n[°º.]?\s*)?\d{1,5}\b"
-    r"|\b\d{1,5}\s+[A-ZÀ-Þ][A-Za-zÀ-ÿ'.-]{1,24}\s+"
-    r"(?i:High\s+Street|Close|Crescent|Mews|Gardens|Square|Walk|Row)\b"
+    r"(?i)\b(?:rue|avenida|av\.?|rua|calle|via|stra(?:ss|ß)e)[ \t]{1,3}"
+    r"(?:(?:de|da|do|del)[ \t]{1,3})?[A-ZÀ-Þ][A-Za-zÀ-ÿ'. -]{2,40}"
+    r",?[ \t]{0,2}(?:n[°º.]?[ \t]{0,2})?\d{1,5}\b"
+    r"|\b\d{1,5}[ \t]{1,3}[A-ZÀ-Þ][A-Za-zÀ-ÿ'.-]{1,24}[ \t]{1,3}"
+    r"(?i:High[ \t]{1,3}Street|Close|Crescent|Mews|Gardens|Square|Walk|Row)\b"
 )
 _LABELED_SSN_OR_NATIONAL_ID_RE = re.compile(
-    r"(?i)\b((?:ssn|social\s+security(?:\s+(?:number|no\.?|id))?"
-    r"|sin|nin|nino|national\s+id(?:\s+number)?|cpf|tax\s*id|tin|itin))\b"
-    r"(\s*(?:[:=#-]|is|number)?\s*)(?!\[REDACTED_)([A-Z]{0,2}\d[\dA-Z .-]{6,15}[A-Z\d])\b"
+    r"(?i)\b((?:ssn|social[ \t]{1,3}security(?:[ \t]{1,3}(?:number|no\.?|id))?"
+    r"|sin|nin|nino|national[ \t]{1,3}id(?:[ \t]{1,3}number)?|cpf|tax[ \t]{0,2}id|tin|itin))\b"
+    r"([ \t]{0,2}(?:[:=#-]|is|number)[ \t]{0,2}|[ \t]{1,3})"
+    r"(?!\[REDACTED_)([A-Z]{0,2}\d[\dA-Z .-]{6,15}[A-Z\d])\b"
 )
 
 _DOB_RE = re.compile(
-    r"(?i)\b(?:dob|date\s+of\s+birth|birth\s*date|born(?:\s+on)?)\b\s*[:=-]?\s*"
+    r"(?i)\b(?:dob|date[ \t]{1,3}of[ \t]{1,3}birth|birth[ \t]{0,2}date|born(?:[ \t]{1,3}on)?)\b"
+    r"(?:[ \t]{0,2}[:=-][ \t]{0,2}|[ \t]{1,3})"
     r"(?:\d{1,4}[-/]\d{1,2}[-/]\d{1,4}"
     r"|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?"
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{2,4}"
-    r"|\d{1,2}(?:st|nd|rd|th)?\s+"
+    r"[ \t]{1,3}\d{1,2}(?:st|nd|rd|th)?,?[ \t]{1,3}\d{2,4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?[ \t]{1,3}"
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?"
-    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{2,4})"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[ \t]{1,3}\d{2,4})"
 )
 
 _DOT_CARD_RE = re.compile(r"\b(?:\d{4}\.){2,3}\d{3,4}\b")
-_MASKED_CARD_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:(?:\*{3,4}|[Xx]{3,4})[ -]?){2,3}\d{2,4}\b"
-)
+_MASKED_CARD_RE = re.compile(r"(?<![A-Za-z0-9])(?:(?:\*{3,4}|[Xx]{3,4})[ -]?){2,3}\d{2,4}\b")
 _LABELED_MASKED_CARD_RE = re.compile(
-    r"(?i)\b(card(?:\s+(?:number|ending\s+in|last\s*4|last4))?)"
-    r"\b(\s*[:=#-]?\s*)((?:\*+|X+)[ -]*\d{2,4})\b"
+    r"(?i)\b(card(?:[ \t]{1,3}(?:number|ending[ \t]{1,3}in|last[ \t]{0,2}4|last4))?)"
+    r"\b([ \t]{0,2}[:=#-][ \t]{0,2}|[ \t]{1,3})((?:\*+|X+)[ -]*\d{2,4})\b"
 )
 
 _LABELED_ACCOUNT_RE = re.compile(
     r"(?i)\b("
-    r"account(?:\s+(?:number|no\.?|id))?"
-    r"|acct(?:\s+(?:number|no\.?|id))?"
-    r"|routing(?:\s+(?:number|no\.?))?"
-    r"|(?:checking|savings)\s+(?:account|acct|number|no\.?)"
-    r"|member(?:\s+(?:number|id))?"
-    r"|policy(?:\s+(?:number|no\.?))?"
-    r"|passport(?:\s+(?:number|no\.?))?"
-    r"|driver'?s?\s+license(?:\s+(?:number|no\.?))?"
-    r"|tax\s+id|ein|tin"
-    r"|card(?:\s+(?:number|ending\s+in|last\s*4|last4))?"
-    r")\b(\s*(?:[:=#-]|number)?\s*)(#?[A-Za-z0-9-]*\d[A-Za-z0-9-]*)"
+    r"account(?:[ \t]{1,3}(?:number|no\.?|id))?"
+    r"|acct(?:[ \t]{1,3}(?:number|no\.?|id))?"
+    r"|routing(?:[ \t]{1,3}(?:number|no\.?))?"
+    r"|(?:checking|savings)[ \t]{1,3}(?:account|acct|number|no\.?)"
+    r"|member(?:[ \t]{1,3}(?:number|id))?"
+    r"|policy(?:[ \t]{1,3}(?:number|no\.?))?"
+    r"|passport(?:[ \t]{1,3}(?:number|no\.?))?"
+    r"|driver'?s?[ \t]{1,3}license(?:[ \t]{1,3}(?:number|no\.?))?"
+    r"|tax[ \t]{1,3}id|ein|tin"
+    r"|card(?:[ \t]{1,3}(?:number|ending[ \t]{1,3}in|last[ \t]{0,2}4|last4))?"
+    r")\b([ \t]{0,2}(?:[:=#-]|number)[ \t]{0,2}|[ \t]{1,3})(#?[A-Za-z0-9-]*\d[A-Za-z0-9-]*)"
 )
 
 _HASH_ACCOUNT_RE = re.compile(r"(?<![A-Za-z0-9/])#(\d{6,14})\b")
 
 _LABELED_PHONE_RE = re.compile(
-    r"(?i)\b(phone(?:\s*(?:number|no\.?|#))?|tel(?:ephone)?|mobile|cell"
-    r"|callback(?:\s*(?:number|no\.?))?|sms(?:\s*(?:sender|number))?)"
-    r"\b(\s*[:=#-]?\s*)(\+?[\d(). -]{7,18}\d)"
+    r"(?i)\b(phone(?:[ \t]{0,2}(?:number|no\.?|#))?|tel(?:ephone)?|mobile|cell"
+    r"|callback(?:[ \t]{0,2}(?:number|no\.?))?|sms(?:[ \t]{0,2}(?:sender|number))?)"
+    r"\b([ \t]{0,2}[:=#-][ \t]{0,2}|[ \t]{1,3})(\+?[\d(). -]{7,18}\d)"
 )
 
 _NAME_PART = r"[A-ZÀ-Þ](?:['\u2019][A-ZÀ-Þ]|c[A-Z])?[a-zà-ÿ]{1,24}(?:-[A-ZÀ-Þ][a-zà-ÿ]{1,24})?"
@@ -975,9 +1004,7 @@ _CONTACT_INTRO_NAME_RE = re.compile(
     rf"\s+({_NAME_PHRASE_MULTI})\b"
 )
 
-_SALUTATION_NAME_RE = re.compile(
-    rf"\b(?i:mr|mrs|ms|miss|dr)\.?\s+({_NAME_PHRASE_SALUTATION})\b"
-)
+_SALUTATION_NAME_RE = re.compile(rf"\b(?i:mr|mrs|ms|miss|dr)\.?\s+({_NAME_PHRASE_SALUTATION})\b")
 
 _ACTION_SUBJECT_NAME_RE = re.compile(
     rf"\b({_NAME_PHRASE_MULTI})"
@@ -1074,15 +1101,9 @@ def _scrub_names(text: str, name_tokens: set[str]) -> str:
     sanitized = _LEADING_DELIMITED_NAME_RE.sub(
         lambda m: _sub_match(m, require_multi=True), sanitized
     )
-    sanitized = _AFTER_DELIMITER_NAME_RE.sub(
-        lambda m: _sub_match(m, require_multi=True), sanitized
-    )
-    sanitized = _BEFORE_REDACTED_NAME_RE.sub(
-        lambda m: _sub_match(m, require_multi=True), sanitized
-    )
-    sanitized = _AFTER_REDACTED_NAME_RE.sub(
-        lambda m: _sub_match(m, require_multi=True), sanitized
-    )
+    sanitized = _AFTER_DELIMITER_NAME_RE.sub(lambda m: _sub_match(m, require_multi=True), sanitized)
+    sanitized = _BEFORE_REDACTED_NAME_RE.sub(lambda m: _sub_match(m, require_multi=True), sanitized)
+    sanitized = _AFTER_REDACTED_NAME_RE.sub(lambda m: _sub_match(m, require_multi=True), sanitized)
 
     if name_tokens:
         ordered_tokens = sorted(name_tokens, key=len, reverse=True)

@@ -452,9 +452,7 @@ def verify_manifest(
                         historical_baseline_unavailable_reason = (
                             "manifest declares no historical baseline commit SHA-1"
                         )
-                    elif _git_commit_exists(
-                        resolved_git_exe, root, historical_baseline_sha1
-                    ):
+                    elif _git_commit_exists(resolved_git_exe, root, historical_baseline_sha1):
                         historical_baseline_checked = True
                         base_rev = historical_baseline_sha1
 
@@ -475,8 +473,7 @@ def verify_manifest(
             )
         if require_git and git_head_checked and not historical_baseline_checked:
             reason = (
-                historical_baseline_unavailable_reason
-                or "historical baseline commit unavailable"
+                historical_baseline_unavailable_reason or "historical baseline commit unavailable"
             )
             failures.append(
                 "Historical baseline Git verification required (--require-git) "
@@ -636,9 +633,7 @@ def _main(argv: list[str] | None = None) -> int:
             else f"git_head_checked={report.git_head_checked} ({report.git_unavailable_reason})"
         )
         base_sha = (
-            report.historical_baseline_sha1[:8]
-            if report.historical_baseline_sha1
-            else "none"
+            report.historical_baseline_sha1[:8] if report.historical_baseline_sha1 else "none"
         )
         if report.historical_baseline_checked:
             base_info = f"baseline={base_sha} (verified)"

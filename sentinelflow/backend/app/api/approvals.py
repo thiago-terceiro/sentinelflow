@@ -37,9 +37,7 @@ async def resume_investigation(
         )
     safe_comment, _ = sanitize_for_external_llm(decision.comment)
     safe_guidance = sanitize_for_external_llm(decision.guidance)[0] if decision.guidance else None
-    safe_decision = decision.model_copy(
-        update={"comment": safe_comment, "guidance": safe_guidance}
-    )
+    safe_decision = decision.model_copy(update={"comment": safe_comment, "guidance": safe_guidance})
     scheduled = await schedule_resume(record.id, safe_decision.model_dump())
     if not scheduled:
         raise AppError(

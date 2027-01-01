@@ -334,8 +334,7 @@ class InvestigationNodes:
         sanitized_narrative, _ = sanitize_for_external_llm(guard_result.sanitized_text)
         sanitized_title, _ = sanitize_for_external_llm(dispute.title)
         sanitized_tags = [
-            sanitize_for_external_llm(str(tag))[0]
-            for tag in dispute.attributes.get("tags", [])
+            sanitize_for_external_llm(str(tag))[0] for tag in dispute.attributes.get("tags", [])
         ]
         state["dispute"] = DisputeDetail(
             id=dispute.id,

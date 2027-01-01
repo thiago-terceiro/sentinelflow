@@ -142,7 +142,8 @@ const DisputesPage = () => {
     backendHealth?.execution_mode === "live_llm" && backendHealth?.llm_verified !== false;
   const isConfiguredUnverified = backendHealth?.execution_mode === "configured_unverified";
   const isProviderFailureFallback =
-    backendHealth?.execution_mode === "heuristic_fallback" && backendHealth?.llm_configured === true;
+    backendHealth?.execution_mode === "heuristic_fallback" &&
+    backendHealth?.llm_configured === true;
   let engineStatusLabel = "DETERMINISTIC HEURISTIC MODE (NO LLM KEY)";
   if (isLiveLlm) {
     engineStatusLabel = `LIVE LLM (${backendHealth?.model_name ?? "configured"})`;
@@ -387,7 +388,7 @@ const DisputesPage = () => {
                       border: "1px solid var(--panel-border)",
                     }}
                   >
-                    {filteredDisputes.length} cases
+                    {filteredDisputes.length} {filteredDisputes.length === 1 ? "case" : "cases"}
                   </span>
                   <button
                     type="button"

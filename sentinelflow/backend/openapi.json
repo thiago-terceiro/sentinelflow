@@ -178,6 +178,54 @@
         }
       }
     },
+    "/api/v1/disputes/{dispute_id}": {
+      "get": {
+        "tags": [
+          "disputes",
+          "investigations"
+        ],
+        "summary": "Get Dispute Detail",
+        "operationId": "get_dispute_detail_api_v1_disputes__dispute_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dispute_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dispute Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisputeDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/disputes/{dispute_id}/investigations": {
       "post": {
         "tags": [
@@ -2305,7 +2353,8 @@
           "case_code": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 32
               },
               {
                 "type": "null"
@@ -2321,6 +2370,7 @@
           },
           "narrative": {
             "type": "string",
+            "maxLength": 10000,
             "minLength": 3,
             "title": "Narrative"
           },

@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Literal, Protocol, TypeVar, cast, runtime_checkable
 
-from app.config import Settings
-from app.services.trace_safety import sanitize_for_external_llm, sanitize_for_telemetry, sha256_text
+from app.config import (
+    DEFAULT_GEMINI_MODEL_NAME,
+    DEFAULT_OPENAI_MODEL_NAME,
+    GEMINI_OPENAI_COMPAT_BASE_URL,
+    Settings,
+)
+from app.services.trace_safety import sanitize_for_external_llm, sanitize_for_telemetry
 from pydantic import BaseModel, SecretStr
 
 try:
@@ -130,9 +137,7 @@ class LLMCallResult[SchemaT: BaseModel]:
     attempts: int = 1
 
 
-_last_llm_failure: ContextVar[LLMCallFailure | None] = ContextVar(
-    "_last_llm_failure", default=None
-)
+_last_llm_failure: ContextVar[LLMCallFailure | None] = ContextVar("_last_llm_failure", default=None)
 
 
 def reset_last_llm_failure() -> None:
@@ -176,14 +181,72 @@ class _GatewayRuntimeState:
 _runtime_gateway_state: _GatewayRuntimeState | None = None
 
 
+def resolve_llm_provider(settings: Any) -> str:
+    raw_provider = getattr(settings, "MODEL_PROVIDER", None)
+    if isinstance(raw_provider, str) and raw_provider.strip():
+        return raw_provider.strip()
+    gemini_key = getattr(settings, "GEMINI_API_KEY", None)
+    if isinstance(gemini_key, str) and gemini_key.strip():
+        return "gemini"
+    openai_key = getattr(settings, "OPENAI_API_KEY", None)
+    if isinstance(openai_key, str) and openai_key.strip():
+        return "openai_compatible"
+    return "gemini"
+
+
+def resolve_llm_api_key(settings: Any) -> str:
+    raw_provider = getattr(settings, "MODEL_PROVIDER", None)
+    provider = raw_provider.strip() if isinstance(raw_provider, str) else ""
+    gemini_key = getattr(settings, "GEMINI_API_KEY", None)
+    openai_key = getattr(settings, "OPENAI_API_KEY", None)
+    if provider == "gemini":
+        return gemini_key.strip() if isinstance(gemini_key, str) else ""
+    if provider == "openai_compatible":
+        return openai_key.strip() if isinstance(openai_key, str) else ""
+    if isinstance(gemini_key, str) and gemini_key.strip():
+        return gemini_key.strip()
+    if isinstance(openai_key, str) and openai_key.strip():
+        return openai_key.strip()
+    return ""
+
+
+def resolve_llm_base_url(settings: Any) -> str | None:
+    raw_base_url = getattr(settings, "MODEL_BASE_URL", None)
+    if isinstance(raw_base_url, str) and raw_base_url.strip():
+        return raw_base_url.strip()
+    if resolve_llm_provider(settings) == "gemini":
+        return GEMINI_OPENAI_COMPAT_BASE_URL
+    return None
+
+
+def _resolve_configured_model_name(settings: Any) -> str:
+    raw_model = getattr(settings, "MODEL_NAME", None)
+    if isinstance(raw_model, str) and raw_model.strip():
+        return raw_model.strip()
+    return (
+        DEFAULT_GEMINI_MODEL_NAME
+        if resolve_llm_provider(settings) == "gemini"
+        else DEFAULT_OPENAI_MODEL_NAME
+    )
+
+
+@lru_cache(maxsize=32)
+def _derive_config_fingerprint(provider: str, model_name: str, base_url: str, api_key: str) -> str:
+    material = f"{provider}|{model_name}|{base_url}|{api_key}".encode()
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        material,
+        b"sentinelflow-gateway-config-fp",
+        100_000,
+    ).hex()
+
+
 def _config_fingerprint(settings: Any) -> str:
-    provider = str(getattr(settings, "MODEL_PROVIDER", "openai_compatible") or "openai_compatible")
-    model_name = str(getattr(settings, "MODEL_NAME", "gpt-4.1-mini") or "gpt-4.1-mini")
-    base_url = str(getattr(settings, "MODEL_BASE_URL", "") or "")
-    raw_key = getattr(settings, "OPENAI_API_KEY", None)
-    api_key = raw_key.strip() if isinstance(raw_key, str) else ""
-    key_hash = sha256_text(api_key)
-    return sha256_text(f"{provider}|{model_name}|{base_url}|{key_hash}")
+    provider = resolve_llm_provider(settings)
+    model_name = _resolve_configured_model_name(settings)
+    base_url = resolve_llm_base_url(settings) or ""
+    api_key = resolve_llm_api_key(settings)
+    return _derive_config_fingerprint(provider, model_name, base_url, api_key)
 
 
 def reset_gateway_runtime_status() -> None:
@@ -214,15 +277,16 @@ def _record_runtime_failure(settings: Any, *, failure: LLMCallFailure) -> None:
 
 
 def get_gateway_runtime_status(settings: Any) -> dict[str, object]:
-    raw_key = getattr(settings, "OPENAI_API_KEY", None)
-    api_key = raw_key.strip() if isinstance(raw_key, str) else ""
-    configured_model = str(getattr(settings, "MODEL_NAME", "gpt-4.1-mini") or "gpt-4.1-mini")
+    provider = resolve_llm_provider(settings)
+    api_key = resolve_llm_api_key(settings)
+    configured_model = _resolve_configured_model_name(settings)
     llm_configured = bool(api_key and ChatOpenAI is not None)
     if not llm_configured:
         return {
             "llm_configured": False,
             "llm_verified": False,
             "execution_mode": "heuristic_fallback",
+            "model_provider": provider,
             "model_name": "deterministic-heuristic",
             "configured_model_name": configured_model,
             "last_provider_error": None,
@@ -234,6 +298,7 @@ def get_gateway_runtime_status(settings: Any) -> dict[str, object]:
             "llm_configured": True,
             "llm_verified": False,
             "execution_mode": "configured_unverified",
+            "model_provider": provider,
             "model_name": configured_model,
             "configured_model_name": configured_model,
             "last_provider_error": None,
@@ -243,6 +308,7 @@ def get_gateway_runtime_status(settings: Any) -> dict[str, object]:
             "llm_configured": True,
             "llm_verified": True,
             "execution_mode": "live_llm",
+            "model_provider": provider,
             "model_name": state.model_used or configured_model,
             "configured_model_name": configured_model,
             "last_provider_error": None,
@@ -251,6 +317,7 @@ def get_gateway_runtime_status(settings: Any) -> dict[str, object]:
         "llm_configured": True,
         "llm_verified": False,
         "execution_mode": "heuristic_fallback",
+        "model_provider": provider,
         "model_name": "deterministic-heuristic",
         "configured_model_name": configured_model,
         "last_provider_error": state.last_error,
@@ -263,10 +330,7 @@ class ModelGateway:
 
     @property
     def enabled(self) -> bool:
-        raw_key = self.settings.OPENAI_API_KEY
-        return bool(
-            isinstance(raw_key, str) and raw_key.strip() and ChatOpenAI is not None
-        )
+        return bool(resolve_llm_api_key(self.settings) and ChatOpenAI is not None)
 
     async def generate_structured(
         self,
@@ -281,13 +345,14 @@ class ModelGateway:
     ) -> LLMCallResult[SchemaT] | None:
         reset_last_llm_failure()
         chat_openai_cls = ChatOpenAI
-        raw_key = self.settings.OPENAI_API_KEY
-        api_key = raw_key.strip() if isinstance(raw_key, str) else ""
+        api_key = resolve_llm_api_key(self.settings)
+        provider = resolve_llm_provider(self.settings)
+        base_url = resolve_llm_base_url(self.settings)
         if not self.enabled or chat_openai_cls is None or not api_key:
             _last_llm_failure.set(
                 LLMCallFailure(
                     reason="provider_not_configured",
-                    provider=self.settings.MODEL_PROVIDER,
+                    provider=provider,
                     configured_model=self.settings.MODEL_NAME,
                     attempts=0,
                 )
@@ -296,7 +361,7 @@ class ModelGateway:
         model = chat_openai_cls(
             model=self.settings.MODEL_NAME,
             api_key=SecretStr(api_key),
-            base_url=self.settings.MODEL_BASE_URL,
+            base_url=base_url,
             timeout=self.settings.MODEL_TIMEOUT_SECONDS,
         )
         model_any = cast(Any, model)
@@ -510,10 +575,10 @@ class ModelGateway:
     def metadata(self) -> dict[str, Any]:
         return {
             "enabled": self.enabled,
-            "provider": self.settings.MODEL_PROVIDER,
+            "provider": resolve_llm_provider(self.settings),
             "model_name": self.settings.MODEL_NAME,
             "deployment_id": self.settings.MODEL_DEPLOYMENT_ID,
-            "base_url": self.settings.MODEL_BASE_URL,
+            "base_url": resolve_llm_base_url(self.settings),
             "timeout_seconds": self.settings.MODEL_TIMEOUT_SECONDS,
             "max_retries": self.settings.MODEL_MAX_RETRIES,
         }

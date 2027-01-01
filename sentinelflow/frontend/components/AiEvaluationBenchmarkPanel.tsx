@@ -88,7 +88,7 @@ export const AiEvaluationBenchmarkPanel = () => {
 
   const isPassed = report.status === "passed";
   const isLiveLlm = report.execution_mode === "live_llm";
-  let modeBadgeText = "Deterministic Heuristic Baseline (OPENAI_API_KEY Unset)";
+  let modeBadgeText = "Deterministic Heuristic Baseline (No LLM API Key Configured)";
   if (report.execution_mode === "live_llm") {
     modeBadgeText = `Live LLM Gateway (${report.model_used || "configured"})`;
   } else if (report.execution_mode === "mixed_fallback") {

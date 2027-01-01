@@ -83,3 +83,33 @@ export const findTestAuthUser = (
 export const cookieSecureFlag = (requestProtocol: string): boolean => {
   return requestProtocol === "https:";
 };
+
+export const resolveRequestOrigin = (
+  headers: Pick<Headers, "get">,
+  fallbackOrigin: string
+): string => {
+  const rawForwardedHost = headers.get("x-forwarded-host");
+  const rawHost = rawForwardedHost?.split(",")[0]?.trim() || headers.get("host")?.trim() || "";
+  if (!rawHost || /[/\\@\s]/.test(rawHost)) {
+    return fallbackOrigin;
+  }
+  const rawProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  let protocol = "";
+  if (rawProto === "https") {
+    protocol = "https:";
+  } else if (rawProto === "http") {
+    protocol = "http:";
+  }
+  if (!protocol) {
+    try {
+      protocol = new URL(fallbackOrigin).protocol;
+    } catch {
+      protocol = "http:";
+    }
+  }
+  try {
+    return new URL(`${protocol}//${rawHost}`).origin;
+  } catch {
+    return fallbackOrigin;
+  }
+};

@@ -499,9 +499,7 @@ async def create_audit_correction(
     if superseded is None or superseded.investigation_id != investigation_id:
         raise NotFoundError("AUDIT_EVENT_NOT_FOUND", "Audit event was not found.")
     safe_note, note_names = sanitize_narrative_pii(note)
-    safe_reason_code, all_names = sanitize_narrative_pii(
-        reason_code, extra_name_tokens=note_names
-    )
+    safe_reason_code, all_names = sanitize_narrative_pii(reason_code, extra_name_tokens=note_names)
     if all_names - note_names:
         safe_note, _ = sanitize_narrative_pii(safe_note, extra_name_tokens=all_names)
     redaction_applied = (safe_reason_code != reason_code) or (safe_note != note)

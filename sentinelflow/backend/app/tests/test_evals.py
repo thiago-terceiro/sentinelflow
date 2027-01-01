@@ -236,7 +236,9 @@ def _build_live_investigator_output(messages: object) -> InvestigatorIteration:
                 )
             ],
             unresolved_questions=[],
-            tool_requests=[ToolRequest(name=name, reason=reason) for name, _, reason in TOOL_REQUESTS],
+            tool_requests=[
+                ToolRequest(name=name, reason=reason) for name, _, reason in TOOL_REQUESTS
+            ],
             analyzer_requests=[],
             should_finish=False,
         )
@@ -360,9 +362,7 @@ async def test_eval_runner_attributes_invalid_structured_output_fallback(
     monkeypatch.setattr(model_gateway, "ChatOpenAI", _MalformedChat)
     reset_gateway_runtime_status()
     try:
-        gw = ModelGateway(
-            Settings(OPENAI_API_KEY="sk-invalid-out-1234567890", MODEL_MAX_RETRIES=0)
-        )
+        gw = ModelGateway(Settings(OPENAI_API_KEY="sk-invalid-out-1234567890", MODEL_MAX_RETRIES=0))
         report = await run_evaluation_suite(cases=GOLDEN_BENCHMARK_CASES[:1], gateway=gw)
     finally:
         reset_gateway_runtime_status()
